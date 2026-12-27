@@ -29,7 +29,11 @@ server.on('upgrade', (req, socket) => {
   socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
   clients.add(socket);
   socket.on('close', () => clients.delete(socket)).on('error', () => clients.delete(socket)).resume();
-  send({ t: 'config', wear: 'shu', mood: 'auto', slant: 11, show: { cat: 1, coffee: 0, lamp: 0, table: 0, mouse: 1, kb: 1 } }, socket);
+  send({ t: 'config', wear: 'shu', mood: 'auto', scene: process.env.SCENE || 'over', slant: 11,
+    show: { cat: 1, coffee: 0, lamp: 0, table: 0, mouse: 1, kb: 1 },
+    ambient: process.env.AMBIENT || 'rest', sleepAfter: Number(process.env.SLEEP_AFTER || 0), sensitivity: 1,
+    colors: JSON.parse(process.env.COLORS || '{}') }, socket);
+  send({ t: 'state', kb: TRACKING, mouse: TRACKING }, socket);
 });
 
 function send(msg, only) {
@@ -38,9 +42,11 @@ function send(msg, only) {
   for (const s of only ? [only] : clients) s.write(Buffer.concat([head, data]));
 }
 
+// TRACKING=0 sends no fake input and reports both switches off, like the app with tracking disabled
+const TRACKING = process.env.TRACKING !== '0';
 // fake play: W, A+S, D and space blocks, with mouse flicks and clicks
 let n = 0;
-setInterval(() => {
+if (TRACKING) setInterval(() => {
   n++;
   send({ t: 'move', dx: Math.round(Math.sin(n / 9) * 34), dy: Math.round(Math.cos(n / 13) * 16) });
   if (n % 20 === 0) send({ t: 'block', id: [0, 4, 5, 9][(n / 20) % 4], down: true });

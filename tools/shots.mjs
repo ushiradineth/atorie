@@ -1,0 +1,118 @@
+// Deterministic screenshots of overlay/ for regression checks. No dependencies.
+//   node tools/shots.mjs <outDir> <spec>...
+// A spec is "name|query|js", where query is e.g. "?stream&scene=over" and js runs before the
+// capture. Time and randomness are replaced with a stepped fake clock so repeated runs match.
+import http from 'node:http';
+import { readFile, mkdir, writeFile, mkdtemp, rm } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import os from 'node:os';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../overlay');
+const CHROME = [
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  '/Applications/Chromium.app/Contents/MacOS/Chromium',
+  '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',
+].find(existsSync);
+const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.LICENSE': 'text/plain' };
+
+// Runs before any page script. Clock and timers advance only through window.__advance.
+const FAKE_CLOCK = `(() => {
+  let now = 0, seed = 12345, nextId = 1, raf = [], timers = [];
+  performance.now = () => now;
+  Math.random = () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  window.requestAnimationFrame = cb => { raf.push([nextId, cb]); return nextId++; };
+  window.cancelAnimationFrame = id => { raf = raf.filter(r => r[0] !== id); };
+  window.setTimeout = (fn, ms = 0) => { const id = nextId++; timers.push({ id, due: now + ms, fn }); return id; };
+  window.clearTimeout = id => { timers = timers.filter(t => t.id !== id); };
+  window.__errs = [];
+  addEventListener('error', e => __errs.push(String(e.message)));
+  window.__advance = ms => {
+    for (let left = ms; left > 0; left -= 16) {
+      now += Math.min(16, left);
+      const due = timers.filter(t => t.due <= now).sort((a, b) => a.due - b.due);
+      timers = timers.filter(t => t.due > now);
+      for (const t of due) t.fn();
+      const batch = raf; raf = [];
+      for (const [, cb] of batch) cb(now);
+    }
+  };
+})();`;
+
+function serve() {
+  return new Promise(resolve => {
+    const server = http.createServer(async (req, res) => {
+      const { pathname } = new URL(req.url, 'http://127.0.0.1');
+      const file = path.resolve(root, '.' + (pathname === '/' ? '/index.html' : decodeURIComponent(pathname)));
+      if (!file.startsWith(root + path.sep)) return res.writeHead(403).end();
+      let body;
+      try { body = await readFile(file); } catch { return res.writeHead(404).end(); }
+      res.writeHead(200, { 'content-type': types[path.extname(file)] || 'application/octet-stream' }).end(body);
+    });
+    server.listen(0, '127.0.0.1', () => resolve(server));
+  });
+}
+
+async function main() {
+  const [outDir, ...specs] = process.argv.slice(2);
+  if (!outDir || !specs.length) throw new Error('usage: node tools/shots.mjs <outDir> name|query|js ...');
+  if (!CHROME) throw new Error('no Chrome-family browser found');
+  await mkdir(outDir, { recursive: true });
+  const server = await serve();
+  const port = server.address().port;
+  const profile = await mkdtemp(path.join(os.tmpdir(), 'mope-shots-'));
+  const debugPort = 9300 + Math.floor(Math.random() * 500);
+  const chrome = spawn(CHROME, ['--headless=new', `--remote-debugging-port=${debugPort}`, `--user-data-dir=${profile}`,
+    '--window-size=1100,760', '--hide-scrollbars', '--force-device-scale-factor=1', 'about:blank'], { stdio: 'ignore' });
+  try {
+    let targets;
+    for (let i = 0; i < 80 && !targets; i++) {
+      await new Promise(r => setTimeout(r, 250));
+      try { targets = (await (await fetch(`http://127.0.0.1:${debugPort}/json`)).json()).filter(t => t.type === 'page'); } catch {}
+    }
+    const ws = new WebSocket(targets[0].webSocketDebuggerUrl);
+    await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+    let id = 0; const waiting = new Map();
+    ws.onmessage = e => { const m = JSON.parse(e.data); if (m.id && waiting.has(m.id)) { waiting.get(m.id)(m); waiting.delete(m.id); } };
+    const call = (method, params = {}) => new Promise(r => { const n = ++id; waiting.set(n, r); ws.send(JSON.stringify({ id: n, method, params })); });
+    const evalJs = async expr => {
+      const r = await call('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
+      if (r.result.exceptionDetails || r.result.result?.subtype === 'error') throw new Error(JSON.stringify(r.result.exceptionDetails || r.result.result));
+      return r.result.result.value;
+    };
+    await call('Page.enable');
+    // no external requests: the page must render the same whether or not the network is up
+    await call('Network.enable');
+    await call('Network.setBlockedURLs', { urls: ['https://fonts.googleapis.com/*', 'https://fonts.gstatic.com/*', 'https://cdnjs.cloudflare.com/*'] });
+    await call('Page.addScriptToEvaluateOnNewDocument', { source: FAKE_CLOCK });
+    await call('Emulation.setDeviceMetricsOverride', { width: 1100, height: 760, deviceScaleFactor: 1, mobile: false });
+    await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+    for (const spec of specs) {
+      const [name, query = '', js = ''] = spec.split('|');
+      // clear saved settings so one shot never inherits another's state
+      await call('Storage.clearDataForOrigin', { origin: `http://127.0.0.1:${port}`, storageTypes: 'local_storage' });
+      await call('Page.navigate', { url: `http://127.0.0.1:${port}/${query}` });
+      // scripts wait behind the external font stylesheet, so wait for the document to finish loading
+      for (let i = 0; i < 200 && (await evalJs('document.readyState')) !== 'complete'; i++) await new Promise(r => setTimeout(r, 50));
+      // setup runs before the first frame, so it changes the animation from the start
+      if (js) await evalJs(js);
+      await evalJs('window.__advance(1500)');
+      const errs = await evalJs('window.__errs.join(" | ")');
+      if (errs) console.error(`page errors in ${name}: ${errs}`);
+      const shot = await call('Page.captureScreenshot', { format: 'png' });
+      await writeFile(path.join(outDir, name + '.png'), Buffer.from(shot.result.data, 'base64'));
+      console.log('wrote', path.join(outDir, name + '.png'));
+    }
+    ws.close();
+  } finally {
+    chrome.kill();
+    server.close();
+    await new Promise(r => setTimeout(r, 300));
+    await rm(profile, { recursive: true, force: true });
+  }
+}
+
+main().catch(e => { console.error(e.message); process.exit(1); });
