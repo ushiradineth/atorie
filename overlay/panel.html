@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mope settings</title>
+<style>
+:root{color-scheme:dark;--bg:#1d1b2a;--panel:#27243a;--ink:#f1edff;--dim:#a79fc4;--hot:#ffb84d;--line:#3a3555;--bad:#ff9b8a}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{padding:10px 12px 24px;max-width:320px;margin:0 auto}
+header{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:2px}
+h1{font-size:18px;margin:0}
+#link{font-size:12px;color:var(--dim)}
+#link.off{color:var(--bad)}
+#status{min-height:1.35em;margin:0 0 4px;font-size:12px;color:var(--dim)}
+#status.error{color:var(--bad)}
+.note{margin:4px 0 0;font-size:12px;color:var(--bad)}
+section{border-top:1px solid var(--line);padding:10px 0}
+h2{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);margin:0 0 6px;font-weight:600}
+h3{font-size:13px;margin:10px 0 4px;font-weight:600}
+.head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:32px;margin:3px 0}
+.row > span:first-child{white-space:nowrap}
+.inline{display:flex;align-items:center;gap:6px}
+.inline small{color:var(--dim)}
+select,input[type=number],input[type=text]{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:6px;min-height:32px;padding:4px 6px;font:inherit;min-width:0}
+select{max-width:60%}
+input[type=number]{width:70px}
+input[type=text]{flex:1}
+input[type=range]{flex:1;min-width:0;accent-color:var(--hot)}
+input[type=checkbox]{width:18px;height:18px;accent-color:var(--hot)}
+input[type=color]{width:44px;height:28px;padding:0;border:1px solid var(--line);border-radius:6px;background:none;cursor:pointer}
+.val{min-width:42px;text-align:right;color:var(--dim);font-variant-numeric:tabular-nums}
+button{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:6px;min-height:32px;padding:4px 10px;cursor:pointer}
+button:hover:not(:disabled){border-color:var(--hot)}
+button.quiet{border-color:transparent;background:none;color:var(--dim);padding:2px 6px;min-height:28px}
+button.quiet:hover:not(:disabled){color:var(--ink)}
+button:disabled,input:disabled{opacity:.45;cursor:not-allowed}
+:focus-visible{outline:2px solid var(--hot);outline-offset:1px}
+.buttons{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.props{display:grid;grid-template-columns:1fr 1fr;gap:2px 12px;margin-top:4px}
+.props label{display:flex;align-items:center;gap:6px;min-height:28px}
+#url-box{width:100%;margin-top:8px}
+#preview{margin-top:8px}
+#preview iframe{display:block;width:100%;height:240px;border:1px solid var(--line);border-radius:8px;background:repeating-conic-gradient(#2c2846 0 25%,#1d1b2a 0 50%) 0 0/16px 16px}
+</style>
+</head>
+<body>
+<main>
+<header><h1>Mope</h1><span id="link">Not connected</span></header>
+<p id="status" role="status" aria-live="polite"></p>
+
+<section aria-labelledby="h-track">
+  <h2 id="h-track">Tracking</h2>
+  <label class="row"><span>Keyboard</span><input type="checkbox" role="switch" id="track-kb"></label>
+  <label class="row"><span>Mouse</span><input type="checkbox" role="switch" id="track-mouse"></label>
+  <p id="hotkey" class="note" hidden>Stop shortcut Ctrl+Alt+F9 is unavailable.</p>
+</section>
+
+<section aria-labelledby="h-look">
+  <h2 id="h-look">Look</h2>
+  <label class="row"><span>Outfit</span><select id="wear"></select></label>
+  <label class="row"><span>Mood</span><select id="mood"></select></label>
+  <label class="row"><span>Scene</span><select id="scene"></select></label>
+  <div class="row"><span>Props</span></div>
+  <div class="props" id="props"></div>
+</section>
+
+<section aria-labelledby="h-motion">
+  <h2 id="h-motion">Motion</h2>
+  <label class="row"><span>Slant</span><input type="range" id="slant" min="-25" max="25" step="1"><output class="val" id="slant-out" for="slant"></output></label>
+  <label class="row"><span>Ambient</span><select id="ambient"></select></label>
+  <label class="row"><span>Sleep after</span><span class="inline"><input type="number" id="sleep" min="0" max="600" step="1" aria-describedby="sleep-hint"><small id="sleep-hint">s, 0 = never</small></span></label>
+  <label class="row"><span>Sensitivity</span><input type="range" id="sens" min="0.1" max="5" step="0.1"><output class="val" id="sens-out" for="sens"></output></label>
+</section>
+
+<section aria-labelledby="h-colours">
+  <div class="head">
+    <h2 id="h-colours">Colours</h2>
+    <button class="quiet" id="reset-all" type="button">Reset all</button>
+  </div>
+  <div id="outfit-colours"></div>
+  <div id="base-colours"></div>
+</section>
+
+<section aria-labelledby="h-presets">
+  <h2 id="h-presets">Presets</h2>
+  <div class="row"><input type="text" id="preset-name" maxlength="40" placeholder="New preset name" aria-label="New preset name"><button id="preset-save" type="button">Save</button></div>
+  <div class="row"><select id="preset-list" aria-label="Saved presets"></select>
+    <span class="inline"><button id="preset-load" type="button">Load</button><button id="preset-delete" type="button">Delete</button></span></div>
+</section>
+
+<section aria-labelledby="h-share">
+  <h2 id="h-share">Share</h2>
+  <div class="buttons"><button id="copy-url" type="button">Copy OBS URL</button><button id="export" type="button">Export file</button></div>
+  <input type="text" id="url-box" readonly hidden aria-label="OBS URL">
+  <div class="buttons"><button id="preview-toggle" type="button" aria-expanded="false" aria-controls="preview">Show preview</button></div>
+  <div id="preview"></div>
+</section>
+</main>
+<script src="options.js"></script>
+<script>
+(() => {
+const O = window.MOPE_OPTIONS;
+const LABEL = {
+  wear: { shu: 'You', none: 'Just hair', hoodie: 'Hoodie', beanie: 'Beanie', nightcap: 'Nightcap', headset: 'Headset', aviator: 'Aviator', catcap: 'Cat cap', lantern: 'Lantern hat' },
+  mood: { auto: 'Auto', sad: 'Gloomy', hype: 'Hype', sleep: 'Sleepy' },
+  ambient: { rest: 'Rest', pretend: 'Type for me' },
+  show: { cat: 'Cat', coffee: 'Coffee', lamp: 'Lamp', table: 'Table', mouse: 'Mouse', kb: 'Keyboard' },
+  color: { skin: 'Skin', hair: 'Hair', sweater: 'Sweater', glasses: 'Glasses', keyboard: 'Keyboard', keys: 'Keys', keyGlow: 'Key glow', mouse: 'Mouse', pad: 'Mouse pad', cat: 'Cat', collar: 'Cat collar', catEyes: 'Cat eyes', mug: 'Mug', desk: 'Desk' },
+  part: { main: 'Main', trim: 'Trim' },
+};
+const token = new URLSearchParams(location.search).get('token') || '';
+const $ = id => document.getElementById(id);
+const pickers = {}; // colour key to its <input type=color>
+let config = null, outfitShown = null, ws = null, wait = 500, statusTimer = 0;
+let tracking = { kb: false, mouse: false };
+// the switches show the server's state; a change is only shown once the server agrees
+function showSwitches() { $('track-kb').checked = tracking.kb; $('track-mouse').checked = tracking.mouse; }
+function sendTrack() { send({ t: 'track', kb: $('track-kb').checked, mouse: $('track-mouse').checked }); }
+$('track-kb').onchange = sendTrack;
+$('track-mouse').onchange = sendTrack;
+
+// ---- messages
+function say(text, isError = false) {
+  const el = $('status');
+  el.textContent = text;
+  el.classList.toggle('error', isError);
+  clearTimeout(statusTimer);
+  if (text && !isError) statusTimer = setTimeout(() => { el.textContent = ''; }, 4000);
+}
+function send(msg) { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg)); }
+
+// Changes are batched for a moment so a slider drag sends one message.
+let pending = null, timer = 0;
+function merge(a, b) {
+  const out = { ...(a || {}) };
+  for (const k in b) out[k] = (k === 'show' || k === 'colors') ? { ...(out[k] || {}), ...b[k] } : b[k];
+  return out;
+}
+function change(part) { pending = merge(pending, part); clearTimeout(timer); timer = setTimeout(flush, 120); }
+function flush() {
+  clearTimeout(timer); timer = 0;
+  if (!pending) return;
+  const patch = pending;
+  pending = null;
+  send({ t: 'set', patch });
+}
+
+function connect() {
+  ws = new WebSocket(`ws://${location.host}/ws?token=${encodeURIComponent(token)}&role=panel`);
+  ws.onopen = () => { wait = 500; setLink(true); };
+  ws.onclose = () => { setLink(false); setTimeout(connect, wait); wait = Math.min(5000, wait * 2); };
+  ws.onmessage = e => {
+    let m;
+    try { m = JSON.parse(e.data); } catch (_) { return; }
+    if (m.t === 'config') { const { t, ...c } = m; config = c; render(); }
+    else if (m.t === 'state') { tracking = { kb: !!m.kb, mouse: !!m.mouse }; showSwitches(); }
+    else if (m.t === 'presets') renderPresets(m.names);
+    else if (m.t === 'hotkey') $('hotkey').hidden = m.ok !== false;
+    else if (m.t === 'error') { say(m.message, true); showSwitches(); }
+  };
+}
+function setLink(up) {
+  $('link').textContent = up ? 'Connected' : 'Not connected';
+  $('link').classList.toggle('off', !up);
+}
+
+// ---- controls, built once
+function options(select, labels, keys) {
+  for (const k of keys) select.append(new Option(labels[k], k));
+}
+options($('wear'), LABEL.wear, O.wear);
+options($('mood'), LABEL.mood, O.mood);
+options($('scene'), O.sceneLabels, O.scene);
+options($('ambient'), LABEL.ambient, O.ambient);
+for (const k of Object.keys(LABEL.show)) {
+  const label = document.createElement('label');
+  const box = document.createElement('input');
+  box.type = 'checkbox';
+  box.id = `show-${k}`;
+  box.onchange = () => change({ show: { [k]: box.checked ? 1 : 0 } });
+  label.append(box, LABEL.show[k]);
+  $('props').append(label);
+}
+$('wear').onchange = e => change({ wear: e.target.value });
+$('mood').onchange = e => change({ mood: e.target.value });
+$('scene').onchange = e => change({ scene: e.target.value });
+$('ambient').onchange = e => change({ ambient: e.target.value });
+$('slant').oninput = e => { $('slant-out').textContent = `${e.target.value}°`; change({ slant: Number(e.target.value) }); };
+$('sens').oninput = e => {
+  const v = Math.round(Number(e.target.value) * 10) / 10;
+  $('sens-out').textContent = `${v.toFixed(1)}×`;
+  change({ sensitivity: v });
+};
+$('sleep').onchange = e => {
+  const v = Number(e.target.value);
+  if (Number.isInteger(v) && v >= 0 && v <= 600) change({ sleepAfter: v });
+  else say('Sleep after must be 0 to 600 seconds.', true);
+};
+
+function colourRow(key, label) {
+  const row = document.createElement('div');
+  row.className = 'row';
+  const name = document.createElement('span');
+  name.textContent = label;
+  const picker = document.createElement('input');
+  picker.type = 'color';
+  picker.setAttribute('aria-label', `${label} colour`);
+  picker.oninput = () => change({ colors: { [key]: picker.value } });
+  const reset = document.createElement('button');
+  reset.type = 'button';
+  reset.className = 'quiet';
+  reset.textContent = 'Reset';
+  reset.onclick = () => change({ colors: { [key]: null } });
+  reset.dataset.key = key;
+  const end = document.createElement('span');
+  end.className = 'inline';
+  end.append(picker, reset);
+  row.append(name, end);
+  pickers[key] = { picker, reset };
+  return row;
+}
+for (const k of Object.keys(O.colors).filter(k => !k.includes('.'))) $('base-colours').append(colourRow(k, LABEL.color[k]));
+
+$('reset-all').onclick = () => {
+  const keys = Object.keys(config?.colors || {});
+  if (keys.length) change({ colors: Object.fromEntries(keys.map(k => [k, null])) });
+};
+
+// ---- preset actions flush first, so a preset saves what is on screen
+function presetOp(op) {
+  const name = op === 'save' ? $('preset-name').value.trim() : $('preset-list').value;
+  if (!name) return say(op === 'save' ? 'Type a name for the preset first.' : 'Pick a preset first.', true);
+  flush();
+  send({ t: 'preset', op, name });
+  if (op === 'save') $('preset-name').value = '';
+}
+$('preset-save').onclick = () => presetOp('save');
+$('preset-load').onclick = () => presetOp('load');
+$('preset-delete').onclick = () => presetOp('delete');
+
+function renderPresets(names) {
+  const list = $('preset-list');
+  const keep = list.value;
+  list.replaceChildren(...names.map(n => new Option(n, n)));
+  if (names.includes(keep)) list.value = keep;
+}
+
+// ---- share
+$('copy-url').onclick = async () => {
+  const url = `${location.origin}/?stream&token=${encodeURIComponent(token)}`;
+  try {
+    await navigator.clipboard.writeText(url);
+    say('Copied the OBS URL.');
+  } catch (_) {
+    const box = $('url-box');
+    box.hidden = false;
+    box.value = url;
+    box.select();
+    say('Copy the selected URL with Ctrl+C.');
+  }
+};
+$('export').onclick = () => {
+  // a download link, so the dock stays on this page
+  const a = document.createElement('a');
+  a.href = `/export?token=${encodeURIComponent(token)}`;
+  a.download = 'mope.html';
+  document.body.append(a);
+  a.click();
+  a.remove();
+};
+$('preview-toggle').onclick = () => {
+  const box = $('preview'), btn = $('preview-toggle');
+  if (box.childElementCount) {
+    box.replaceChildren();
+    btn.textContent = 'Show preview';
+    btn.setAttribute('aria-expanded', 'false');
+    return;
+  }
+  const frame = document.createElement('iframe');
+  frame.title = 'Overlay preview';
+  frame.src = `/?stream&token=${encodeURIComponent(token)}`;
+  box.append(frame);
+  btn.textContent = 'Hide preview';
+  btn.setAttribute('aria-expanded', 'true');
+};
+
+// ---- render the server's config; controls being edited keep their value
+function set(el, value) { if (document.activeElement !== el) el.value = value; }
+function render() {
+  const c = config;
+  set($('wear'), c.wear);
+  set($('mood'), c.mood);
+  set($('scene'), c.scene);
+  set($('ambient'), c.ambient);
+  set($('slant'), c.slant);
+  $('slant-out').textContent = `${c.slant}°`;
+  set($('sleep'), c.sleepAfter);
+  set($('sens'), c.sensitivity);
+  $('sens-out').textContent = `${c.sensitivity.toFixed(1)}×`;
+  for (const k of Object.keys(LABEL.show)) {
+    const box = $(`show-${k}`);
+    if (document.activeElement !== box) box.checked = c.show[k] === 1;
+  }
+  renderOutfitColours(c.wear);
+  for (const key in pickers) {
+    const { picker, reset } = pickers[key];
+    const override = c.colors[key];
+    if (document.activeElement !== picker) picker.value = override || O.colors[key];
+    reset.disabled = override === undefined;
+  }
+  $('reset-all').disabled = Object.keys(c.colors).length === 0;
+}
+function renderOutfitColours(wear) {
+  if (outfitShown === wear) return;
+  outfitShown = wear;
+  const box = $('outfit-colours');
+  box.replaceChildren();
+  const keys = O.outfitColors[wear];
+  if (!keys) return;
+  const h = document.createElement('h3');
+  h.textContent = LABEL.wear[wear];
+  box.append(h);
+  keys.forEach(key => box.append(colourRow(key, LABEL.part[key.split('.')[1]])));
+  // the rows are new, so read their values now
+  const c = config;
+  for (const key of keys) {
+    const { picker, reset } = pickers[key];
+    const override = c.colors[key];
+    picker.value = override || O.colors[key];
+    reset.disabled = override === undefined;
+  }
+}
+
+connect();
+})();
+</script>
+</body>
+</html>
