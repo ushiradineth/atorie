@@ -13,7 +13,7 @@ const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const exec = promisify(execFile);
 const context = { window: {} };
 vm.runInNewContext(await readFile(path.join(repo, 'overlay/options.js'), 'utf8'), context);
-const { chooseMood, blendMouth, placeMouth } = context.window.MOPE_CHARACTER;
+const { chooseMood, blendMouth, placeMouth, sliceTriangles } = context.window.MOPE_CHARACTER;
 const plain = value => JSON.parse(JSON.stringify(value));
 const choose = value => plain(chooseMood(value));
 
@@ -55,17 +55,31 @@ test('pure: overlay inline scripts parse', async () => {
   for (const [, code] of html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/g)) new vm.Script(code);
 });
 
-test('pure: the opening fits between bridge and collar while retaining its requested height when possible', () => {
+test('pure: constrained openings request pose space instead of becoming unreadable', () => {
   for (const floor of [-.6, -.45, -.3, -.2]) for (const ceiling of [-.1, 0, .15]) {
     for (const height of [0, .04, .1, .17, .24]) {
       const placed = placeMouth(height, floor, ceiling);
       assert.ok(placed.height <= height);
-      assert.ok(placed.bottom >= floor - 1e-12);
-      assert.ok(placed.bottom + 2 * placed.height <= ceiling + 1e-12);
+      assert.ok(placed.height >= Math.min(height, .06));
+      if (!placed.raise) {
+        assert.ok(placed.bottom >= floor - 1e-12);
+        assert.ok(placed.bottom + 2 * placed.height <= ceiling + 1e-12);
+      }
       if (height * 2 <= ceiling - floor) assert.equal(placed.height, height);
     }
   }
-  assert.equal(placeMouth(.2, .1, 0).height, 0, 'no mouth is drawn when the skin band is occluded');
+  const tight = placeMouth(.2, .1, 0);
+  assert.equal(tight.height, .06, 'an open mouth never collapses to zero height');
+  assert.ok(tight.raise > 0, 'tight space requests a pose adjustment instead of hiding');
+});
+
+test('pure: projected triangles are clipped at the actual mouth width', () => {
+  const triangle = [-2, -1, 2, -1, 0, 2], indices = [0, 1, 2];
+  const narrow = sliceTriangles(triangle, indices, .8, 1.2);
+  assert.ok(Math.abs(narrow.bottom + 1) < 1e-12);
+  assert.ok(Math.abs(narrow.top - .8) < 1e-12, 'vertices outside the mouth strip cannot set the eye boundary');
+  assert.equal(sliceTriangles(triangle, indices, 3, 4), null);
+  assert.deepEqual(plain(sliceTriangles(triangle, indices, -3, 3)), { bottom: -1, top: 2 });
 });
 
 test('pure: navigation waits past a complete old document and a destroyed context', async () => {
@@ -97,10 +111,44 @@ const socketStub = `window.__sockets=[];window.WebSocket=class {
   send(){} close(){this.onclose?.()}
 };`;
 
+function visibilityMatrix() {
+  buddy.apply({ scene: 'over', mood: 'auto', sleepAfter: 0, ambient: 'rest' });
+  buddy.message({ t: 'state', kb: true, mouse: true, voice: true });
+  buddy.render = () => {};
+  const directions = [[.5,.5],[0,0],[0,1],[1,0],[1,1]];
+  const cases = ['neutral','happy','hype','angry','sad','surprised','laugh','sleep'];
+  let samples = 0;
+  const check = label => {
+    const result = buddy.mouthCheck();
+    if (!result.visible || result.pixels.height < 5 || result.violations.length) {
+      throw new Error(`${label}: ${JSON.stringify(result)}`);
+    }
+    samples++;
+  };
+  const hold = label => {
+    window.__advance(96); check(label);
+    for (let frame = 0; frame < 6; frame++) { window.__advance(16); check(label); }
+  };
+  for (const wear of ['none','hoodie','lantern']) for (const mood of cases) for (const [i, [x,y]] of directions.entries()) {
+    buddy.hush(); buddy.apply({ wear, mood: mood === 'sleep' ? 'sleep' : 'auto' });
+    buddy.voiceMood(mood === 'sleep' || mood === 'laugh' ? 'neutral' : mood, i % 2 ? .5 : 1);
+    if (mood === 'laugh') buddy.laugh(true, i % 2 ? .5 : 1);
+    if (['neutral','sad','sleep'].includes(mood)) buddy.mouth(.6,[1,0,0,0,0]);
+    buddy.mouse(x,y);
+    hold(`${wear}/${mood}/${x},${y}`);
+  }
+  for (const wear of ['none','hoodie']) for (let vowel = 0; vowel < 5; vowel++) for (const [x,y] of directions.slice(1)) {
+    buddy.hush(); buddy.apply({ wear, mood: 'auto' }); buddy.mouse(x,y);
+    buddy.mouth(.3,[0,0,0,0,0].map((_, i) => +(i === vowel)));
+    hold(`${wear}/vowel-${vowel}/${x},${y}`);
+  }
+  return { samples };
+}
+
 async function exercise({ evalJs, call, origin, navigate }) {
-  async function load(reduced = false) {
+  async function load(reduced = false, stream = true) {
     await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: reduced ? 'reduce' : 'no-preference' }] });
-    await navigate(`${origin}/?stream`);
+    await navigate(`${origin}/${stream ? '?stream' : ''}`);
   }
   const image = () => evalJs('buddy.picture().image');
   const voiceOn = `buddy.message({t:'mouth',open:1,v:[.7,.1,0,.2,0]});
@@ -128,10 +176,10 @@ async function exercise({ evalJs, call, origin, navigate }) {
     buddy.message({t:'state',kb:true,mouse:false,voice:false});window.__advance(1500)`);
   assert.equal(await evalJs('buddy.picture().pose.held'), 1, 'a voice-only state change preserves typing');
   const fallAsleep = "buddy.render=()=>{};buddy.apply({sleepAfter:1});buddy.message({t:'state',kb:true,mouse:false,voice:true});window.__advance(6000)";
-  await load(true);
+  await load(true, false);
   await evalJs(`${fallAsleep};buddy.click(1);window.__advance(2000)`);
   const activityPose = await evalJs('buddy.picture().pose');
-  await load(true);
+  await load(true, false);
   await evalJs(fallAsleep);
   assert.equal(await evalJs('buddy.picture().pose.selected.mood'), 'sleep');
   const sleeping = await image();
@@ -144,6 +192,14 @@ async function exercise({ evalJs, call, origin, navigate }) {
   // Waking retains a small sleep blend. Compare against a non-voice wake at the same frame steps.
   assert.ok(Math.abs(speechPose.headRoll - activityPose.headRoll) < 1e-6, 'reduced motion suppresses phrase tilting');
   assert.ok(Math.abs(speechPose.bodyX - activityPose.bodyX) < 1e-6, 'reduced motion suppresses body follow-through');
+  await load(true);
+  await evalJs(`${fallAsleep};buddy.click(1);window.__advance(2000)`);
+  const streamActivity = await evalJs('buddy.picture().pose');
+  await load(true);
+  await evalJs(`${fallAsleep};buddy.mouth(.8,[1,0,0,0,0]);window.__advance(2000)`);
+  const streamSpeech = await evalJs('buddy.picture().pose');
+  assert.ok(Math.abs(streamSpeech.headRoll - streamActivity.headRoll) > .01, '?stream keeps phrase motion with reduced-motion media');
+  assert.ok(Math.abs(streamSpeech.bodyX - streamActivity.bodyX) > .01, '?stream keeps talking body follow-through');
   await evalJs('buddy.hush();buddy.apply({sleepAfter:0});window.__advance(4000)');
   const neutral = await image();
   for (const mood of ['happy', 'hype', 'angry', 'sad', 'surprised']) {
@@ -179,6 +235,8 @@ async function exercise({ evalJs, call, origin, navigate }) {
   assert.ok((await evalJs('buddy.picture().pose.mouth')) < .05, 'closing does not mask consonants');
   await evalJs('buddy.hush();buddy.mouth(NaN,[1,0,0,0,0]);buddy.mouth(1,[1,1,1,1,1]);buddy.voiceMood("invalid",1);buddy.laugh("yes");window.__advance(3000)');
   assert.equal(await evalJs('buddy.picture().pose.mouth'), 0, 'invalid messages are ignored');
+  await load();
+  await evalJs(`(${visibilityMatrix.toString()})()`);
   assert.deepEqual(await evalJs('window.__errs'), [], 'no page errors in character scenarios');
 }
 

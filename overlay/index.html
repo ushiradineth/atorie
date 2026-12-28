@@ -80,7 +80,7 @@ let palette={};
 const rgb=hex=>parseInt(hex.slice(1),16),colorOf=k=>palette[k]||MOPE_OPTIONS.colors[k];
 const hull=t=>{const m=new T.MeshBasicMaterial({color:INK,side:T.BackSide,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:4});
   m.onBeforeCompile=s=>{s.vertexShader=s.vertexShader.replace('#include <begin_vertex>','vec3 transformed=position+normalize(normal)*'+t.toFixed(3)+';')};
-  m.customProgramCacheKey=()=>'hull'+t;return m};
+  m.customProgramCacheKey=()=>'hull'+t;m.userData.outline=t;return m};
 const LINE=hull(.045),THIN=hull(.028),FLN=hull(.015);
 const solid=(geo,mat,line=LINE)=>{const m=new T.Mesh(geo,mat);m.castShadow=true;if(line)m.add(new T.Mesh(geo,line));return m};
 const ball=(a,b,c,mat,line)=>solid(new T.SphereGeometry(1,40,28).scale(a,b,c),mat,line);
@@ -321,7 +321,8 @@ const V={brows:[],cheeks:[],arcs:[],steam:[],lowerLids:[],roundEyes:[]};
  V.grit.add(new T.Mesh(loft([[-.73,1,.30],[0,1.32,.30],[.73,1,.30]],[.085,.085,.085],24,8),flat(INK)));
  V.baseEyes=B.eyes.map(e=>e.position.clone());
  V.baseUnderEyes=B.underEyes.map(e=>e.position.clone());
- V.clip=new T.Matrix4();V.point=new T.Vector3();V.bridgePoint=new T.Vector3();
+ V.clip=new T.Matrix4();V.meshClip=new T.Matrix4();V.point=new T.Vector3();V.projections=new WeakMap();
+ V.bridge=B.glasses.children[B.glasses.children.length-1];V.collar=fan.M.children[1];V.faceRaise=0;
  const skin=reg('skin',toon(0xd99f78));
  [-1,1].forEach(q=>{
    const brow=new T.Shape();brow.moveTo(-.2,-.025);brow.quadraticCurveTo(0,-.015,.2,-.025);
@@ -362,7 +363,6 @@ const voice={on:false,open:0,v:[1,0,0,0,0],mood:'neutral',level:0,laugh:false,la
 const expression={happy:0,hype:0,angry:0,surprised:0,brows:0,lift:0};
 let surpriseAt=-99,blinks=true;
 let selectedMood={mood:'neutral',level:0};
-const voiceCalm=matchMedia('(prefers-reduced-motion: reduce)');
 const unit=n=>typeof n==='number'&&Number.isFinite(n)&&n>=0&&n<=1;
 buddy.mouth=(open,v)=>{
   if(!unit(open)||!Array.isArray(v)||v.length!==5||!v.every(unit)||Math.abs(v.reduce((a,b)=>a+b,0)-1)>.03)return;
@@ -453,6 +453,7 @@ const ease=(a,b,k,dt)=>a+(b-a)*(1-Math.exp(-k*dt));
 function frame(){requestAnimationFrame(frame);tick()}
 function tick(){
   const t=now(),dt=Math.min(.05,t-prev);prev=t;const B=buddies[who],ct=calm.matches?0:t;
+  if(V.faceRaise){B.glasses.position.y-=V.faceRaise;V.faceRaise=0}
   inp.heat=Math.max(0,inp.heat-dt*.28);
   if(inp.click||hands.some(h=>h.k.userData.down)||voice.open>.08||voice.laugh)inp.last=t;const idle=t-inp.last;
   const chosen=character.chooseMood({manual:mood,asleep:!!sleepAfter&&idle>sleepAfter,voice:voice.on,
@@ -521,10 +522,10 @@ function tick(){
   buddy.render()}
 function settle(a,b,dt,k=16){const n=ease(a,b,k,dt);return Math.abs(n-b)<.0001?b:n}
 function animateVoice(B,t,dt,shut){
-  const {happy,hype,angry,surprised,lift}=expression,still=voiceCalm.matches;
+  const {happy,hype,angry,surprised,lift}=expression,still=calm.matches;
   voice.mouth=settle(voice.mouth,voice.open,dt,50);
   voice.chuckle=settle(voice.chuckle,voice.laugh?voice.laughLevel:0,dt);
-  const laugh=voice.chuckle,grinning=Math.max(happy,hype,laugh),speaking=voice.mouth>.08;
+  const laugh=voice.chuckle,grinning=Math.max(happy,hype,laugh),speaking=voice.open>.08||voice.mouth>.08;
   const opening=Math.max(voice.mouth,laugh*.95,hype*.9,surprised*.8,angry*.7,happy*.25);
   voice.talk=settle(voice.talk,Math.max(voice.open,laugh),dt,22);
   voice.follow=settle(voice.follow,voice.talk,dt,7);
@@ -538,7 +539,7 @@ function animateVoice(B,t,dt,shut){
     else if(grit){shape.width=.28*Math.sqrt(angry);shape.height=.07*Math.sqrt(angry)}
     else if(grin){shape.width=.27*Math.sqrt(grinning);shape.height=Math.max(.065*happy,.19*Math.max(hype,laugh))/grinning*Math.sqrt(grinning)}
   }
-  V.mouth.visible=opening>.08;V.mouth.scale.set(Math.max(.001,shape.width),Math.max(.001,shape.height),.22);
+  V.mouth.visible=speaking||Math.max(happy,hype,angry,surprised,laugh)>.0001;sizeVoiceMouth(Math.max(.001,shape.width),Math.max(.001,shape.height));
   B.h.position.y=lift*4/3;
   V.cavity.visible=!grin&&!grit;V.grin.visible=grin;V.grit.visible=grit;
   V.teeth.visible=!grin&&!grit&&(shape.teeth>.12||angry>.1);
@@ -551,7 +552,7 @@ function animateVoice(B,t,dt,shut){
   const happyArcs=happy>.6?(still||Math.sin(t*1.7)>-.65):happy>.2&&!still&&Math.sin(t*1.7)>.65;
   V.arcs.forEach((a,i)=>{a.visible=laugh>.05||happyArcs&&!shut;a.position.y=.035+lift;
     a.scale.set(.85+Math.max(happy,laugh)*.15,.65+Math.max(happy,laugh)*.15,1);
-    const round=V.roundEyes[i];round.visible=surprised>.05&&!shut;round.position.y=.02+lift;
+    const round=V.roundEyes[i];round.userData.active=surprised>.05;round.visible=round.userData.active&&!shut;round.position.y=.02+lift;
     round.scale.setScalar(.85+surprised*.15);round.userData.pupil.scale.setScalar(1.35-surprised*.6);
     B.eyes[i].visible=!a.visible&&!round.visible;B.eyes[i].position.y=V.baseEyes[i].y+lift;
     const lower=V.lowerLids[i];lower.visible=happy>.05&&!a.visible&&!shut;lower.position.y=-.14+lift+happy*.045;
@@ -579,35 +580,91 @@ function animateVoice(B,t,dt,shut){
   C.head.rotation.y=C.head.rotation.y*(1-surprised)+surprised*-.28;C.head.rotation.x-=surprised*.06;
   if(V.mouth.visible)placeVoiceMouth(B,shape);
 }
-function placeVoiceMouth(B,shape){
+// Project the actual triangles, including the vertex displacement used by the ink shader.
+function projectedGeometry(root,left=-Infinity,right=Infinity,force=false,front=false){
+  const range={left:Infinity,right:-Infinity,bottom:Infinity,top:-Infinity};
+  const visit=o=>{
+    if(!force&&!o.visible)return;
+    if(o.geometry){
+      const g=o.geometry,p=g.attributes.position,n=g.attributes.normal,ink=o.material.userData.outline||0;
+      let cached=V.projections.get(o);
+      if(!cached){const indices=g.index?.array||Uint32Array.from({length:p.count},(_,i)=>i),frontIndices=[];
+        for(let i=0;i<indices.length;i+=3)if(Math.max(p.getZ(indices[i]),p.getZ(indices[i+1]),p.getZ(indices[i+2]))>=0)frontIndices.push(indices[i],indices[i+1],indices[i+2]);
+        cached={points:new Float64Array(p.count*2),matrix:new Float64Array(16).fill(NaN),indices,front:Uint32Array.from(frontIndices)};V.projections.set(o,cached);
+      }
+      const m=V.meshClip.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse).multiply(o.matrixWorld).elements,points=cached.points;
+      let changed=false;for(let i=0;i<16;i++)if(cached.matrix[i]!==m[i]){changed=true;break}
+      if(changed){
+        let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;
+        for(let i=0;i<p.count;i++){
+          const x=p.getX(i)+(ink?n.getX(i)*ink:0),y=p.getY(i)+(ink?n.getY(i)*ink:0),z=p.getZ(i)+(ink?n.getZ(i)*ink:0);
+          const w=m[3]*x+m[7]*y+m[11]*z+m[15],px=(m[0]*x+m[4]*y+m[8]*z+m[12])/w,py=(m[1]*x+m[5]*y+m[9]*z+m[13])/w;
+          points[i*2]=px;points[i*2+1]=py;minX=Math.min(minX,px);maxX=Math.max(maxX,px);minY=Math.min(minY,py);maxY=Math.max(maxY,py);
+        }
+        cached.matrix.set(m);cached.bounds={minX,maxX,minY,maxY};
+      }
+      const {minX,maxX,minY,maxY}=cached.bounds;
+      if(maxX>=left&&minX<=right){
+        const slice=left===-Infinity&&right===Infinity&&!front?{bottom:minY,top:maxY}:character.sliceTriangles(points,front?cached.front:cached.indices,left,right);
+        if(slice){range.left=Math.min(range.left,Math.max(left,minX));range.right=Math.max(range.right,Math.min(right,maxX));range.bottom=Math.min(range.bottom,slice.bottom);range.top=Math.max(range.top,slice.top)}
+      }
+    }
+    for(const child of o.children)visit(child);
+  };visit(root);return range;
+}
+function mouthGuards(B,mouth,envelope){
+  const left=mouth.left,right=mouth.right;
+  const bridge=projectedGeometry(V.bridge,left,right,true),collar=projectedGeometry(V.collar,left,right,false,true);
+  const eyes={bottom:Infinity,top:-Infinity};
+  const add=range=>{eyes.bottom=Math.min(eyes.bottom,range.bottom);eyes.top=Math.max(eyes.top,range.top)};
+  for(let i=0;i<2;i++){
+    if(envelope){
+      // Reserve the open eye during blinks so they cannot make the mouth flicker or resize.
+      const eye=B.eyes[i],scale=eye.scale.y;eye.scale.y=1;eye.updateMatrixWorld(true);
+      add(projectedGeometry(eye.children[0],left,right,true));eye.scale.y=scale;eye.updateMatrixWorld(true);
+      if(V.roundEyes[i].visible||V.roundEyes[i].userData.active)add(projectedGeometry(V.roundEyes[i].children[0],left,right,true));
+      add(projectedGeometry(V.arcs[i],left,right,true));
+    }else add(projectedGeometry(V.roundEyes[i].visible?V.roundEyes[i]:V.arcs[i].visible?V.arcs[i]:B.eyes[i].children[0],left,right,true));
+  }
+  return {bridge,eyes,collar};
+}
+function measureMouthBand(B,shape){
   B.g.updateMatrixWorld(true);cam.updateMatrixWorld(true);
-  const point=V.point,clip=V.clip.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse).multiply(B.h.matrixWorld),e=clip.elements;
-  const project=(x,y,z)=>point.set(x,y,z).applyMatrix4(B.h.matrixWorld).project(cam);
-  const left=project(-shape.width,-.3,V.mouth.position.z).x,right=project(shape.width,-.3,V.mouth.position.z).x;
-  const pad=8/ren.domElement.height;
-  let collarTop=-Infinity;
-  const collar=fan.M.children[1],positions=collar.geometry.attributes.position;
-  for(let i=0;i<positions.count;i++){
-    if(positions.getZ(i)<0)continue;
-    point.fromBufferAttribute(positions,i).applyMatrix4(collar.matrixWorld).project(cam);
-    if(point.x>=left-pad&&point.x<=right+pad)collarTop=Math.max(collarTop,point.y);
-  }
-  let bridgeBottom=Infinity;
-  for(const x of [-.1,0,.1]){
-    V.bridgePoint.set(x,-.036,.06).applyMatrix4(B.glasses.matrixWorld).project(cam);
-    bridgeBottom=Math.min(bridgeBottom,V.bridgePoint.y);
-  }
-  // Invert projection along the mouth plane, allowing for the current head tilt and camera angle.
+  const mouth=projectedGeometry(V.mouth),guards=mouthGuards(B,mouth,true),e=V.clip.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse).multiply(B.h.matrixWorld).elements;
   const localY=(y,x,z)=>(e[1]*x+e[9]*z+e[13]-y*(e[3]*x+e[11]*z+e[15]))/(y*e[7]-e[5]);
+  const bottom=guards.collar.top+4/ren.domElement.height,top=Math.min(guards.bridge.bottom,guards.eyes.bottom)-4/ren.domElement.height;
   let floor=-Infinity,ceiling=Infinity;
-  for(const x of [-shape.width-.025,shape.width+.025])for(const z of [V.mouth.position.z,V.mouth.position.z+.09]){
-    floor=Math.max(floor,localY(collarTop+pad,x,z)+.025);
-    ceiling=Math.min(ceiling,localY(bridgeBottom-pad,x,z)-.025);
+  const width=Math.max(shape.width*1.10,shape.width+.018),edge=Math.max(shape.height*.10,.014);
+  for(const x of [-width,width])for(const z of [V.mouth.position.z,V.mouth.position.z+.09]){
+    if(Number.isFinite(bottom))floor=Math.max(floor,localY(bottom,x,z)+edge);
+    if(Number.isFinite(top))ceiling=Math.min(ceiling,localY(top,x,z)-edge);
   }
-  const placed=character.placeMouth(shape.height,floor,ceiling);
-  V.mouth.visible=placed.height>.01;V.mouth.position.y=placed.bottom;V.mouth.scale.y=Math.max(.001,placed.height);
-  for(const mode of [V.grin,V.grit]){const rim=mode.children[0],edge=.014/Math.max(.001,placed.height);
-    rim.scale.set(1+.018/Math.max(.001,shape.width),1+edge,1);rim.position.y=-edge;
+  return {floor,ceiling};
+}
+function raiseVoiceFace(B,amount){
+  V.faceRaise+=amount;B.glasses.position.y+=amount;
+  for(const o of [...B.eyes,...B.underEyes,...V.roundEyes,...V.arcs,...V.lowerLids,...V.brows,...V.cheeks])o.position.y+=amount;
+}
+function sizeVoiceMouth(width,height){
+  V.mouth.scale.set(width,height,.22);
+  for(const mode of [V.grin,V.grit]){const rim=mode.children[0],edge=.014/height;
+    rim.scale.set(1+.018/width,1+edge,1);rim.position.y=-edge;
+  }
+}
+function placeVoiceMouth(B,shape){
+  V.mouth.position.y=-.26-shape.height;
+  let band=measureMouthBand(B,shape),shortage=Math.max(0,2*shape.height-band.ceiling+band.floor);
+  if(shortage>0){
+    // Preserve the approved opening by adjusting the pose before reducing the mouth's height.
+    B.h.rotation.x=Math.min(B.h.rotation.x,-.16);
+    band=measureMouthBand(B,shape);shortage=Math.max(0,2*shape.height-band.ceiling+band.floor);
+    B.h.position.y+=Math.min(.20,shortage*.75);raiseVoiceFace(B,Math.min(.12,shortage*.35));
+  }
+  for(let pass=0;pass<3;pass++){
+    band=measureMouthBand(B,shape);
+    const placed=character.placeMouth(shape.height,band.floor,band.ceiling);
+    if(placed.raise>0){B.h.position.y+=placed.raise+.04;raiseVoiceFace(B,placed.raise*.35);continue}
+    V.mouth.position.y=placed.bottom;sizeVoiceMouth(shape.width,placed.height);
   }
 }
 // ---- desktop app bridge. Protocol: docs/SPEC.md
@@ -623,6 +680,17 @@ buddy.apply=c=>{if(c.colors!==undefined)palette=c.colors||{};if(c.wear)setWear(c
   if(c.show){Object.assign(show,c.show);paint();parts();fit()}if(c.slant!==undefined){slant.value=c.slant;turn()}dye()};
 buddy.release=release;
 buddy.render=()=>ren.render(scene,cam);
+buddy.mouthCheck=()=>{
+  scene.updateMatrixWorld(true);cam.updateMatrixWorld(true);
+  const visible=V.root.visible&&V.mouth.visible;
+  if(!visible)return {visible:false,violations:[]};
+  const mouth=projectedGeometry(V.mouth),guards=mouthGuards(buddies.mope,mouth,false),violations=[];
+  const clearance={bridge:guards.bridge.bottom-mouth.top,eyes:guards.eyes.bottom-mouth.top,collar:mouth.bottom-guards.collar.top};
+  for(const name of ['bridge','eyes','collar'])if(clearance[name]<-1e-7)violations.push(name);
+  return {visible,mouth,guards,clearance,violations,
+    pixels:{width:(mouth.right-mouth.left)*ren.domElement.width/2,height:(mouth.top-mouth.bottom)*ren.domElement.height/2},
+    method:'Projected triangles and ink, clipped to the actual mouth width; visible front collar, bridge and active eyes.'};
+};
 // Local rendering tools use the same scene and camera as OBS, without a second character model.
 buddy.picture=()=>{
   ren.render(scene,cam);scene.updateMatrixWorld(true);
@@ -650,7 +718,7 @@ buddy.picture=()=>{
   }
   const body=worldBounds(B.g);for(const hand of B.hands)if(hand.visible)body.union(worldBounds(hand));
   return {image:ren.domElement.toDataURL('image/png'),face,body:project(body),features,
-    checks,checkMethod:'Projected bounding boxes; hood includes the opening, so overlap requires visual review.',
+    checks,mouthSafety:buddy.mouthCheck(),checkMethod:'Coarse art bounds (the hood includes its opening). mouthSafety checks projected bridge, eyes and front collar; lower-rim overlap is permitted.',
     colors:{brow:V.brows[0].children[1].material.color.getHexString(),cheek:V.cheeks[0].material.color.getHexString()},
     pose:{mouth:voice.mouth,mood:voice.mood,level:voice.level,laugh:voice.chuckle,selected:selectedMood,sleep:s.sleep,
       headY:B.h.position.y,headRoll:B.h.rotation.z,bodyX:B.g.position.x,

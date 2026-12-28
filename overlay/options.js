@@ -70,8 +70,27 @@ window.MOPE_CHARACTER = {
       height: .2 * amount * v.reduce((n, w, i) => n + w * sizes[i][1], 0),
       teeth: v[1] + v[3], tongue: v[0] + v[3] };
   },
-  placeMouth(height, floor, ceiling) {
-    const fitted = Math.min(height, Math.max(0, (ceiling - floor) / 2));
-    return { height: fitted, bottom: Math.max(floor, Math.min(-.26 - fitted, ceiling - 2 * fitted)) };
+  placeMouth(height, floor, ceiling, minimum = .06) {
+    const readable = Math.min(height, minimum), space = ceiling - floor;
+    const fitted = Math.max(readable, Math.min(height, space / 2));
+    return { height: fitted, bottom: Math.max(floor, Math.min(-.26 - fitted, ceiling - 2 * fitted)),
+      raise: Math.max(0, 2 * readable - space) };
+  },
+  sliceTriangles(points, indices, left, right) {
+    let bottom = Infinity, top = -Infinity;
+    const include = y => { bottom = Math.min(bottom, y); top = Math.max(top, y); };
+    for (let i = 0; i < indices.length; i += 3) {
+      const a = indices[i] * 2, b = indices[i + 1] * 2, c = indices[i + 2] * 2;
+      if (Math.max(points[a], points[b], points[c]) < left || Math.min(points[a], points[b], points[c]) > right) continue;
+      for (let side = 0; side < 3; side++) {
+        const p = side === 0 ? a : side === 1 ? b : c, q = side === 0 ? b : side === 1 ? c : a;
+        const x = points[p], next = points[q];
+        if (x >= left && x <= right) include(points[p + 1]);
+        if (x === next) continue;
+        if (left >= Math.min(x, next) && left <= Math.max(x, next)) include(points[p + 1] + (points[q + 1] - points[p + 1]) * (left - x) / (next - x));
+        if (right >= Math.min(x, next) && right <= Math.max(x, next)) include(points[p + 1] + (points[q + 1] - points[p + 1]) * (right - x) / (next - x));
+      }
+    }
+    return bottom === Infinity ? null : { bottom, top };
   },
 };
