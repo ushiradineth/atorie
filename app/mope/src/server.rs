@@ -164,7 +164,7 @@ async fn run_socket(app: Arc<App>, role: Role, socket: WebSocket) {
             },
             event = events.recv() => match event {
                 Ok(event) => {
-                    if event.panel_only && role != Role::Panel {
+                    if !event.audience.reaches(role) {
                         continue;
                     }
                     if tx.send(Message::Text(event.text.to_string().into())).await.is_err() {
@@ -196,7 +196,11 @@ mod tests {
 
     fn app() -> Arc<App> {
         let dir: PathBuf = std::env::temp_dir().join(format!("mope-server-{}", std::process::id()));
-        Arc::new(App::new(Settings::fresh(), dir.join("settings.json")))
+        Arc::new(App::new(
+            Settings::fresh(),
+            dir.join("settings.json"),
+            PathBuf::from("/nonexistent/mope-input"),
+        ))
     }
 
     async fn get_status(app: Arc<App>, uri: &str) -> (StatusCode, Vec<u8>) {

@@ -1,38 +1,56 @@
-//! Shared state. Every panel message goes through `handle`: the change is applied to a copy, saved,
-//! and only then committed and broadcast, so a refused or unsaved change leaves nothing behind.
+//! Shared state. Every panel message goes through `handle`: a settings change is applied to a copy,
+//! saved, and only then committed and broadcast, so a refused or unsaved change leaves nothing behind.
 
 use crate::config::Config;
 use crate::protocol::{
-    ClientMsg, PresetOp, Role, Tracking, config_json, error_json, presets_json, state_json,
+    ClientMsg, PresetOp, Role, config_json, error_json, presets_json, state_json,
 };
 use crate::settings::{self, Settings};
+use crate::tracking::Live;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;
 
-/// One outgoing text frame. `panel_only` frames are never sent to overlay sockets.
+/// Who may receive a frame. Keystroke-derived frames are overlay only: the panel never sees them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Audience {
+    Everyone,
+    PanelOnly,
+    OverlayOnly,
+}
+
+impl Audience {
+    pub fn reaches(self, role: Role) -> bool {
+        match self {
+            Audience::Everyone => true,
+            Audience::PanelOnly => role == Role::Panel,
+            Audience::OverlayOnly => role == Role::Overlay,
+        }
+    }
+}
+
+/// One outgoing text frame.
 #[derive(Clone, Debug)]
 pub struct Event {
-    pub panel_only: bool,
+    pub audience: Audience,
     pub text: Arc<str>,
 }
 
 pub struct App {
     settings: Mutex<Settings>,
     path: PathBuf,
-    tracking: Mutex<Tracking>,
-    events: broadcast::Sender<Event>,
+    pub live: Arc<Live>,
 }
 
 impl App {
-    pub fn new(settings: Settings, path: PathBuf) -> App {
-        let (events, _) = broadcast::channel(64);
+    /// `program` is the `mope-input` binary that tracking runs.
+    pub fn new(settings: Settings, path: PathBuf, program: PathBuf) -> App {
+        let (events, _) = broadcast::channel(256);
         App {
             settings: Mutex::new(settings),
             path,
-            tracking: Mutex::new(Tracking::default()),
-            events,
+            live: Arc::new(Live::new(program, events)),
         }
     }
 
@@ -45,13 +63,13 @@ impl App {
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<Event> {
-        self.events.subscribe()
+        self.live.events.subscribe()
     }
 
     /// The frames a socket needs when it connects, or when it has missed events.
     pub fn snapshot(&self, role: Role) -> Vec<String> {
         let s = self.settings.lock().expect("settings lock");
-        let tracking = *self.tracking.lock().expect("tracking lock");
+        let tracking = *self.live.tracking.lock().expect("tracking lock");
         let mut out = vec![config_json(&s.config), state_json(tracking)];
         if role == Role::Panel {
             out.push(presets_json(&s.presets));
@@ -95,8 +113,12 @@ impl App {
                     Ok(vec![presets_event(&s.presets)])
                 }
             }),
-            // Tracking needs mope-input.exe, which this build does not include yet.
-            ClientMsg::Track { .. } => Some(error_json("tracking is not available in this build")),
+            // Tracking is not saved: the switches are off again after every restart.
+            ClientMsg::Track { kb, mouse } => self
+                .live
+                .set_switches(kb, mouse)
+                .err()
+                .map(|m| error_json(&m)),
         }
     }
 
@@ -116,7 +138,7 @@ impl App {
         *guard = next;
         for event in events {
             // no receivers just means no sockets are open
-            let _ = self.events.send(event);
+            let _ = self.live.events.send(event);
         }
         None
     }
@@ -128,14 +150,14 @@ fn no_preset(name: &str) -> String {
 
 fn config_event(config: &Config) -> Event {
     Event {
-        panel_only: false,
+        audience: Audience::Everyone,
         text: config_json(config).into(),
     }
 }
 
 fn presets_event(presets: &BTreeMap<String, Config>) -> Event {
     Event {
-        panel_only: true,
+        audience: Audience::PanelOnly,
         text: presets_json(presets).into(),
     }
 }
@@ -150,7 +172,14 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(settings::FILE_NAME);
-        (App::new(Settings::fresh(), path.clone()), path)
+        (
+            App::new(
+                Settings::fresh(),
+                path.clone(),
+                PathBuf::from("/nonexistent/mope-input"),
+            ),
+            path,
+        )
     }
 
     #[test]
@@ -186,7 +215,7 @@ mod tests {
         );
         assert_eq!(app.config().wear, Wear::Hoodie);
         let ev = rx.try_recv().unwrap();
-        assert!(!ev.panel_only);
+        assert_eq!(ev.audience, Audience::Everyone);
         assert!(ev.text.contains(r#""wear":"hoodie""#));
     }
 
@@ -206,10 +235,10 @@ mod tests {
         );
         assert_eq!(app.config().wear, Wear::Beanie);
 
-        // the save emitted a panel-only presets frame
+        // the first config frame is from the set, then the save's presets frame
         let _config = rx.try_recv().unwrap();
         let presets = rx.try_recv().unwrap();
-        assert!(presets.panel_only);
+        assert_eq!(presets.audience, Audience::PanelOnly);
         assert!(presets.text.contains(r#""names":["day"]"#));
 
         assert!(
@@ -221,17 +250,8 @@ mod tests {
                 .is_some()
         );
 
-        // presets are on disk, so a restart sees them
         let reopened = settings::open(path.parent().unwrap()).unwrap();
         assert!(reopened.presets.is_empty());
-    }
-
-    #[test]
-    fn tracking_is_refused_until_the_input_program_exists() {
-        let (app, _) = app_in("track");
-        let reply = app.handle(Role::Panel, r#"{"t":"track","kb":true,"mouse":false}"#);
-        assert!(reply.unwrap().contains("not available"));
-        assert!(app.snapshot(Role::Panel)[1].contains(r#""kb":false"#));
     }
 
     #[test]

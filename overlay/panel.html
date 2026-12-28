@@ -15,6 +15,7 @@ h1{font-size:18px;margin:0}
 #link.off{color:var(--bad)}
 #status{min-height:1.35em;margin:0 0 4px;font-size:12px;color:var(--dim)}
 #status.error{color:var(--bad)}
+.note{margin:4px 0 0;font-size:12px;color:var(--bad)}
 section{border-top:1px solid var(--line);padding:10px 0}
 h2{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);margin:0 0 6px;font-weight:600}
 h3{font-size:13px;margin:10px 0 4px;font-weight:600}
@@ -52,8 +53,9 @@ button:disabled,input:disabled{opacity:.45;cursor:not-allowed}
 
 <section aria-labelledby="h-track">
   <h2 id="h-track">Tracking</h2>
-  <label class="row"><span>Keyboard</span><input type="checkbox" role="switch" id="track-kb" disabled></label>
-  <label class="row"><span>Mouse</span><input type="checkbox" role="switch" id="track-mouse" disabled></label>
+  <label class="row"><span>Keyboard</span><input type="checkbox" role="switch" id="track-kb"></label>
+  <label class="row"><span>Mouse</span><input type="checkbox" role="switch" id="track-mouse"></label>
+  <p id="hotkey" class="note" hidden>Stop shortcut Ctrl+Alt+F9 is unavailable.</p>
 </section>
 
 <section aria-labelledby="h-look">
@@ -113,6 +115,12 @@ const token = new URLSearchParams(location.search).get('token') || '';
 const $ = id => document.getElementById(id);
 const pickers = {}; // colour key to its <input type=color>
 let config = null, outfitShown = null, ws = null, wait = 500, statusTimer = 0;
+let tracking = { kb: false, mouse: false };
+// the switches show the server's state; a change is only shown once the server agrees
+function showSwitches() { $('track-kb').checked = tracking.kb; $('track-mouse').checked = tracking.mouse; }
+function sendTrack() { send({ t: 'track', kb: $('track-kb').checked, mouse: $('track-mouse').checked }); }
+$('track-kb').onchange = sendTrack;
+$('track-mouse').onchange = sendTrack;
 
 // ---- messages
 function say(text, isError = false) {
@@ -148,9 +156,10 @@ function connect() {
     let m;
     try { m = JSON.parse(e.data); } catch (_) { return; }
     if (m.t === 'config') { const { t, ...c } = m; config = c; render(); }
-    else if (m.t === 'state') { $('track-kb').checked = !!m.kb; $('track-mouse').checked = !!m.mouse; }
+    else if (m.t === 'state') { tracking = { kb: !!m.kb, mouse: !!m.mouse }; showSwitches(); }
     else if (m.t === 'presets') renderPresets(m.names);
-    else if (m.t === 'error') say(m.message, true);
+    else if (m.t === 'hotkey') $('hotkey').hidden = m.ok !== false;
+    else if (m.t === 'error') { say(m.message, true); showSwitches(); }
   };
 }
 function setLink(up) {
@@ -325,8 +334,6 @@ function renderOutfitColours(wear) {
   }
 }
 
-$('track-kb').disabled = true;
-$('track-mouse').disabled = true;
 connect();
 })();
 </script>

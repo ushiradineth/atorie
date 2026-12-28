@@ -16,8 +16,7 @@ pub enum Role {
 #[serde(tag = "t", rename_all = "lowercase")]
 pub enum ClientMsg {
     Set { patch: Patch },
-    // the switches are read once the input program exists (unit 4)
-    Track {},
+    Track { kb: bool, mouse: bool },
     Preset { op: PresetOp, name: String },
 }
 
@@ -115,7 +114,13 @@ mod tests {
         assert!(matches!(set, ClientMsg::Set { .. }));
         let track: ClientMsg =
             serde_json::from_str(r#"{"t":"track","kb":true,"mouse":false}"#).unwrap();
-        assert!(matches!(track, ClientMsg::Track {}));
+        assert!(matches!(
+            track,
+            ClientMsg::Track {
+                kb: true,
+                mouse: false
+            }
+        ));
         let preset: ClientMsg =
             serde_json::from_str(r#"{"t":"preset","op":"load","name":"a"}"#).unwrap();
         assert!(matches!(

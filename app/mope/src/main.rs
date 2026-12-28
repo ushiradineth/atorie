@@ -7,6 +7,7 @@ mod export;
 mod protocol;
 mod server;
 mod settings;
+mod tracking;
 
 use app::App;
 use directories::ProjectDirs;
@@ -46,7 +47,11 @@ async fn main() -> ExitCode {
         }
     };
 
-    let app = Arc::new(App::new(settings, dir.join(settings::FILE_NAME)));
+    let app = Arc::new(App::new(
+        settings,
+        dir.join(settings::FILE_NAME),
+        input_program(),
+    ));
     let base = format!("http://127.0.0.1:{}", server::PORT);
     println!("Overlay (OBS Browser Source): {base}/?stream&token={token}");
     println!("Panel (OBS Custom Browser Dock): {base}/panel?token={token}");
@@ -56,4 +61,17 @@ async fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS
+}
+
+/// `mope-input` sits next to `mope.exe`.
+fn input_program() -> std::path::PathBuf {
+    let name = if cfg!(windows) {
+        "mope-input.exe"
+    } else {
+        "mope-input"
+    };
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join(name)))
+        .unwrap_or_else(|| name.into())
 }
