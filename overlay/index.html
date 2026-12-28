@@ -578,7 +578,8 @@ function animateVoice(B,t,dt,shut){
   B.g.scale.y+=laugh*.025;
   C.ears.forEach((e,i)=>{e.rotation.z+=(i?1:-1)*angry*.45;e.rotation.x-=angry*.25});
   C.head.rotation.y=C.head.rotation.y*(1-surprised)+surprised*-.28;C.head.rotation.x-=surprised*.06;
-  if(V.mouth.visible)placeVoiceMouth(B,shape);
+  // the eased correction keeps releasing after the mouth hides, so the pose returns exactly to base
+  if(V.mouth.visible||poseFit.env||poseFit.pitch||poseFit.lift||poseFit.face)placeVoiceMouth(B,shape,dt);
 }
 // Project the actual triangles, including the vertex displacement used by the ink shader.
 function projectedGeometry(root,left=-Infinity,right=Infinity,force=false,front=false){
@@ -651,21 +652,38 @@ function sizeVoiceMouth(width,height){
     rim.scale.set(1+.018/width,1+edge,1);rim.position.y=-edge;
   }
 }
-function placeVoiceMouth(B,shape){
-  V.mouth.position.y=-.26-shape.height;
-  let band=measureMouthBand(B,shape),shortage=Math.max(0,2*shape.height-band.ceiling+band.floor);
-  if(shortage>0){
-    // Preserve the approved opening by adjusting the pose before reducing the mouth's height.
-    B.h.rotation.x=Math.min(B.h.rotation.x,-.16);
-    band=measureMouthBand(B,shape);shortage=Math.max(0,2*shape.height-band.ceiling+band.floor);
-    B.h.position.y+=Math.min(.20,shortage*.75);raiseVoiceFace(B,Math.min(.12,shortage*.35));
+// Talking pose correction, eased. The room the mouth needs is a peak-hold envelope of its height
+// (attack about .1 s, release about .4 s), and the pitch, lift and face raise chase what that room
+// needs over the same time constants, so a syllable never moves the head in one frame. While the
+// pose catches up the mouth is shortened to the room it has; it is never hidden and never crosses
+// the bridge, eyes or collar. Hidden mouths still release the correction, so it settles to zero.
+const poseFit={env:0,pitch:0,lift:0,face:0};
+const easeEnv=(a,b,dt)=>settle(a,b,dt,b>a?10:2.5);
+// The pose eases toward its target (about .15 s) with a speed cap, so no frame moves the head far.
+// It lands exactly on the target, so a released correction returns to exactly zero.
+const chase=(a,b,dt,rate)=>{const v=Math.max(-rate,Math.min(rate,(b-a)*6.67)),n=a+v*dt;return (b-a)*(b-n)<=0||Math.abs(n-b)<.0001?b:n};
+function placeVoiceMouth(B,shape,dt){
+  const f=poseFit,rot=B.h.rotation.x,baseY=B.h.position.y;let faceNow=0;
+  // the head starts each frame at its base pose; apply the eased correction on top of it
+  const pose=next=>{B.h.rotation.x=rot+next.pitch*Math.min(0,-.16-rot);B.h.position.y=baseY+next.lift;raiseVoiceFace(B,next.face-faceNow);faceNow=next.face};
+  f.env=easeEnv(f.env,V.mouth.visible?shape.height:0,dt);
+  pose(f);
+  const room=V.mouth.visible?measureMouthBand(B,{width:shape.width,height:f.env}):null;
+  const short=room?Math.max(0,2*f.env-room.ceiling+room.floor):0;
+  // pitch engages in proportion to the shortage, so it never steps; lift and face add the rest
+  const want=short>0?{pitch:Math.min(1,short*12),lift:Math.min(.2,f.lift+short*.75),face:Math.min(.12,f.face+short*.35)}:{pitch:0,lift:0,face:0};
+  // caps per second keep the fitter to about 1 px a frame: lift .6, pitch fraction 2, face .4
+  f.pitch=chase(f.pitch,want.pitch,dt,2);f.lift=chase(f.lift,want.lift,dt,.6);f.face=chase(f.face,want.face,dt,.4);
+  pose(f);
+  if(!V.mouth.visible){V.mouth.position.y=-.26-shape.height;return}
+  const band=measureMouthBand(B,shape),placed=character.placeMouth(shape.height,band.floor,band.ceiling);
+  let height=placed.height,bottom=placed.bottom;
+  if(placed.raise>0){
+    // the pose has not caught up yet: fit the mouth to the room it has, keeping it visible
+    height=Math.min(shape.height,Math.max(.03,(band.ceiling-band.floor)/2));
+    bottom=Math.max(band.floor,Math.min(-.26-height,band.ceiling-2*height));
   }
-  for(let pass=0;pass<3;pass++){
-    band=measureMouthBand(B,shape);
-    const placed=character.placeMouth(shape.height,band.floor,band.ceiling);
-    if(placed.raise>0){B.h.position.y+=placed.raise+.04;raiseVoiceFace(B,placed.raise*.35);continue}
-    V.mouth.position.y=placed.bottom;sizeVoiceMouth(shape.width,placed.height);
-  }
+  V.mouth.position.y=bottom;sizeVoiceMouth(shape.width,height);
 }
 // ---- desktop app bridge. Protocol: docs/SPEC.md
 const blocks=allKeys; // index = block id, in the order the put() calls create them

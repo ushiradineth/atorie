@@ -145,6 +145,32 @@ function visibilityMatrix() {
   return { samples };
 }
 
+// Largest vertical move of the projected face between two 16 ms frames, per case. Loud syllables,
+// held mouths and mood starts must not snap the head: the eased pose moves about 1 px a frame.
+function headMotion() {
+  const cases = [
+    ['centre, loud open and closed syllables', .5, .5, 96, i => { if (i % 8 === 0) buddy.mouth(i % 16 ? 0 : .9, [1, 0, 0, 0, 0]); }],
+    ['centre, quieter open and closed syllables', .5, .5, 96, i => { if (i % 8 === 0) buddy.mouth(i % 16 ? 0 : .7, [1, 0, 0, 0, 0]); }],
+    ['low-left, loud open and closed syllables', 0, 1, 96, i => { if (i % 8 === 0) buddy.mouth(i % 16 ? 0 : .9, [1, 0, 0, 0, 0]); }],
+    ['low-right, held open mouth', 1, 1, 48, i => { if (i === 0) buddy.mouth(.8, [1, 0, 0, 0, 0]); }],
+    ['low-right, hype starts', 1, 1, 48, i => { if (i === 0) buddy.voiceMood('hype', 1); }],
+    ['centre, happy starts', .5, .5, 48, i => { if (i === 0) buddy.voiceMood('happy', 1); }],
+  ];
+  const largest = {};
+  for (const [label, x, y, frames, step] of cases) {
+    buddy.hush(); buddy.apply({ wear: 'none', scene: 'over', mood: 'auto', sleepAfter: 0, ambient: 'rest' });
+    buddy.mouse(x, y); window.__advance(1500);
+    const centre = () => { const f = buddy.picture().face; return (f.y + f.bottom) / 2; };
+    let previous = centre(), worst = 0;
+    for (let i = 0; i < frames; i++) {
+      step(i); window.__advance(16);
+      const next = centre(); worst = Math.max(worst, Math.abs(next - previous)); previous = next;
+    }
+    largest[label] = worst;
+  }
+  return largest;
+}
+
 async function exercise({ evalJs, call, origin, navigate }) {
   async function load(reduced = false, stream = true) {
     await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: reduced ? 'reduce' : 'no-preference' }] });
@@ -265,4 +291,15 @@ test('browser: all voice-off outfits and scenes match cc92a98; resets and expres
   ]);
   for (const { name } of specs) assert.deepEqual(await readFile(path.join(after, name + '.png')),
     await readFile(path.join(before, name + '.png')), `voice-off pixels changed: ${name}`);
+});
+
+test('browser: loud syllables and mood starts move the head less than 5 px a frame', { timeout: 120_000 }, async t => {
+  const temp = await mkdtemp(path.join(os.tmpdir(), 'mope-head-'));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  let largest;
+  await runShots(temp, [{ name: 'head', query: '?stream', capture: false }], {
+    initScript: socketStub,
+    finish: async ({ evalJs }) => { largest = await evalJs(`(${headMotion.toString()})()`); },
+  });
+  for (const [label, px] of Object.entries(largest)) assert.ok(px <= 5, `${label}: the head moved ${px.toFixed(2)} px in one frame`);
 });
