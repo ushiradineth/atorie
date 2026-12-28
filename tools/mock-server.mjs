@@ -6,7 +6,8 @@
 //   TRACKING=0    no fake input at all; `track` is refused, so the switches stay off (the app with tracking unavailable)
 //   TRACKING=on   both switches start on (the old demo). Default: off, as in the app at every launch
 //   VOICE=demo    with voice on, loops talking, every mood and laughter, so the character moves without a mic
-//   CALIB_SPEED   calibration runs this many times faster (the tests use 10). Default 1: about 25 s, as in the app
+//   CALIB_SPEED   calibration runs this many times faster (the tests use 20). Default 1: about 25 s, as in the app
+//   CALIB_SAVE_MS after the last step the profile takes this long to fit, with no messages, then done. Default 0
 //   SCENE, AMBIENT, SLEEP_AFTER, COLORS (JSON)   starting values
 //
 // Commands on stdin, one per line (the tests use them; you can type them too):
@@ -55,10 +56,13 @@ let config = {
 let live = { kb: process.env.TRACKING === 'on', mouse: process.env.TRACKING === 'on' };
 
 // ---- voice: the same messages as the app, with fake audio. Nothing here opens a microphone.
+// device ids look like the real ones (Windows endpoint ids). "default" is not a device: it means
+// follow the system default, and it is the initial selection. The default flag marks the current system device.
 const MICS = [
-  { id: 'default', name: 'Default microphone', default: true },
-  { id: 'usb', name: 'USB headset', default: false },
+  { id: '{0.0.1.00000000}.{5d1c0f7e-2a3b-4c5d-8e9f-0a1b2c3d4e5f}', name: 'Microphone (USB Audio Device)', default: false },
+  { id: '{0.0.1.00000000}.{9a8b7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d}', name: 'Headset Microphone (Realtek Audio)', default: true },
 ];
+const SAVE_MS = Number(process.env.CALIB_SAVE_MS || 0); // time the profile takes to fit after the last step
 const FAULTS = ['none', 'no_mic', 'lost', 'busy', 'denied', 'silent', 'model_bad'];
 const SOURCE_FAULTS = ['no_mic', 'lost', 'busy', 'denied']; // these stop the mouth and mood; the others do not
 const CALIB_STEPS = [['quiet', 3], ['talk', 10], ['aa', 2], ['ih', 2], ['ou', 2], ['ee', 2], ['oh', 2]];
@@ -308,6 +312,12 @@ function finishCalib() {
 function calibTick() {
   const c = voice.calib;
   if (!c) return;
+  if (c.saving) {
+    // like the app: no messages while the profile is fitted, then done (or failed)
+    c.t += TICK;
+    if (c.t >= SAVE_MS) finishCalib();
+    return;
+  }
   const [step, secs] = CALIB_STEPS[c.step];
   c.t += TICK;
   if (c.t * CALIB_SPEED >= secs * 1000) {
@@ -318,7 +328,11 @@ function calibTick() {
       c.t = 0;
       return;
     }
-    if (c.step === CALIB_STEPS.length - 1) return finishCalib();
+    if (c.step === CALIB_STEPS.length - 1) {
+      c.saving = true;
+      c.t = 0;
+      return;
+    }
     c.step++;
     c.t = 0;
     const next = CALIB_STEPS[c.step];

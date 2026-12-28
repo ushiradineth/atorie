@@ -189,11 +189,13 @@ const VOICE_MOOD = { neutral: 'Neutral', happy: 'Happy', hype: 'Hype', angry: 'A
 const ALLOW = ['happy', 'hype', 'angry', 'sad', 'surprised', 'laugh'];
 const BASIC_ONLY_HYPE = ['happy', 'angry', 'sad', 'surprised', 'laugh']; // basic mode never sends these
 // what to do for each fault code; `none` shows nothing
+// source faults: the child stays up but sends no audio, so the level and the mouth stop
+const SOURCE_FAULTS = ['no_mic', 'lost', 'busy', 'denied'];
 const FAULT_TEXT = {
-  no_mic: 'No microphone was found. Plug one in or pick another above, then turn voice on.',
+  no_mic: 'No microphone was found. Plug one in or pick another above. Mope keeps looking while voice is on.',
   lost: 'The microphone stopped or was unplugged. Mope keeps trying. Check the cable, or pick the microphone again above.',
   busy: 'Another program has the microphone in exclusive mode. Close it, or turn off exclusive mode for this microphone in Windows sound settings.',
-  denied: 'Windows will not give Mope the microphone. Allow desktop apps under Settings > Privacy & security > Microphone, then turn voice on.',
+  denied: 'Windows will not give Mope the microphone. Allow desktop apps under Settings > Privacy & security > Microphone. Mope keeps trying while voice is on.',
   silent: 'The microphone is open but no sound comes in. Check it is not muted and that it is the one picked above.',
   model_bad: 'The voice pack could not be read, so Mope uses basic mode. Put a good copy of sensevoice-small.int8.onnx next to mope-voice.exe, or delete it.',
 };
@@ -215,7 +217,7 @@ let tracking = { kb: false, mouse: false };
 let linkUp = false;
 // Voice shows the server's state only. A click is sent, and the switch moves when the server answers.
 const voice = { on: false, pending: false, mode: null, fault: 'none', mood: null, laugh: false, meter: null,
-  calib: null, cancelling: false, calibEnd: '', calibWeak: false, saved: false, mics: [], selected: 'default', micsLoaded: false };
+  calib: null, saving: false, cancelling: false, calibEnd: '', calibWeak: false, saved: false, mics: [], selected: 'default', micsLoaded: false };
 let calibQuiet = 0;
 // the switches show the server's state; a change is only shown once the server agrees
 function showSwitches() { $('track-kb').checked = tracking.kb; $('track-mouse').checked = tracking.mouse; }
@@ -264,7 +266,15 @@ function connect() {
     else if (m.t === 'laugh') { voice.laugh = !!m.on; renderNow(); }
     else if (m.t === 'meter') { voice.meter = m; renderMeter(); }
     else if (m.t === 'calib') onCalib(m);
-    else if (m.t === 'fault') { voice.fault = m.code; renderFault(); }
+    else if (m.t === 'fault') {
+      voice.fault = m.code;
+      if (SOURCE_FAULTS.includes(m.code)) {
+        voice.meter = null; // no level arrives during a source fault, so none is shown
+        endCalib('fault');
+      }
+      renderFault();
+      renderMeter();
+    }
     else if (m.t === 'ready') { voice.mode = m.emotion; renderVoice(); }
     else if (m.t === 'mics') onMics(m);
     else if (m.t === 'voiceprofile') { voice.saved = !!m.saved; renderCalib(); }
@@ -490,6 +500,7 @@ function onCalib(m) {
   if (m.step === 'done' || m.step === 'failed') {
     clearTimeout(calibQuiet);
     voice.calib = null;
+    voice.saving = false;
     voice.cancelling = false;
     voice.calibWeak = false;
     voice.calibEnd = m.step === 'done'
@@ -498,26 +509,41 @@ function onCalib(m) {
   } else if (!voice.cancelling) {
     voice.calib = m;
     voice.calibWeak = m.ok === false;
-    quietSoon();
+    if (m.step === 'oh' && Number(m.left) <= 0) startSaving();
+    else quietSoon();
   } else {
     quietSoon(); // a cancelled run may still send a few steps before it stops
   }
   renderCalib();
 }
-// calibration steps arrive five times a second; when they stop, the run has ended
+// calibration steps arrive five times a second. When they stop after the last step, the profile is
+// being fitted: the child sends nothing until done or failed, so that gap is "saving", not "stopped".
 function quietSoon() {
   clearTimeout(calibQuiet);
-  calibQuiet = setTimeout(() => endCalib(voice.cancelling ? 'cancelled' : 'stopped'), 1500);
+  calibQuiet = setTimeout(() => {
+    if (voice.calib && voice.calib.step === 'oh' && !voice.cancelling) startSaving();
+    else endCalib(voice.cancelling ? 'cancelled' : 'stopped');
+  }, 1500);
 }
+function startSaving() {
+  clearTimeout(calibQuiet);
+  voice.calib = null;
+  voice.saving = true;
+  renderCalib();
+}
+// reason: 'cancelled', 'fault' (a source fault stops calibration), or 'stopped' (anything else)
 function endCalib(reason) {
   clearTimeout(calibQuiet);
-  if (!voice.calib && !voice.cancelling) return;
+  if (!voice.calib && !voice.cancelling && !voice.saving) return;
   voice.calib = null;
+  voice.saving = false;
   voice.cancelling = false;
   voice.calibWeak = false;
   voice.calibEnd = reason === 'cancelled'
     ? 'Cancelled. Your saved calibration is unchanged.'
-    : 'Stopped before it finished. Your saved calibration is unchanged.';
+    : reason === 'fault'
+      ? 'Stopped because the microphone had a problem. Your saved calibration is unchanged.'
+      : 'Stopped before it finished. Your saved calibration is unchanged.';
   renderCalib();
 }
 
@@ -543,11 +569,14 @@ function renderVoice() {
   renderNow();
   renderMeter();
 }
+// "default" is a choice of its own (follow the system default); the listed items are real devices
 function renderMics() {
   const sel = $('mic');
-  const list = voice.mics.map(m => new Option(m.name + (m.default ? ' (default)' : ''), m.id));
-  if (!list.length) list.push(new Option(voice.micsLoaded ? 'No microphone found' : 'Looking for microphones\u2026', voice.selected));
-  else if (!voice.mics.some(m => m.id === voice.selected)) list.unshift(new Option('Selected microphone (not listed)', voice.selected));
+  const list = [new Option('System default', 'default')];
+  for (const m of voice.mics) list.push(new Option(m.name + (m.default ? ' (current default)' : ''), m.id));
+  if (voice.selected !== 'default' && !voice.mics.some(m => m.id === voice.selected)) {
+    list.push(new Option('Selected microphone (not listed)', voice.selected));
+  }
   sel.replaceChildren(...list);
   sel.value = voice.selected;
 }
@@ -587,7 +616,11 @@ function renderMeter() {
   meter.classList.toggle('speech', !!(linkUp && voice.on && m && m.speech));
   if (!linkUp) { out.textContent = 'Not connected'; fill.style.width = '0'; return; }
   if (!voice.on) { out.textContent = 'Voice is off'; fill.style.width = '0'; return; }
-  if (!m) { out.textContent = 'Listening\u2026'; fill.style.width = '0'; return; }
+  if (!m) {
+    out.textContent = SOURCE_FAULTS.includes(voice.fault) ? 'No signal' : 'Listening\u2026';
+    fill.style.width = '0';
+    return;
+  }
   fill.style.width = meterPos(m.db);
   out.textContent = `${Math.round(m.db)} dB${m.speech ? ', speech' : ''}`;
 }
@@ -607,19 +640,22 @@ function renderCalib() {
   }
   const running = voice.calib && !voice.cancelling ? voice.calib : null;
   const current = running ? CALIB.findIndex(([key]) => key === running.step) : -1;
+  const saving = voice.saving && !voice.cancelling;
   [...list.children].forEach((li, i) => {
     const now = i === current;
     li.classList.toggle('now', now);
-    li.classList.toggle('done', current > i);
+    li.classList.toggle('done', saving || current > i);
     li.lastChild.textContent = now ? `${Math.max(0, Number(running.left) || 0).toFixed(1)} s left` : '';
   });
   const note = $('calib-note');
   if (voice.cancelling) note.textContent = 'Cancelling\u2026';
+  else if (voice.saving) note.textContent = 'Saving. All steps are done and the profile is being fitted. This can take a while.';
   else if (voice.calib) note.textContent = voice.calibWeak ? CALIB_WEAK : '';
   else note.textContent = voice.calibEnd;
-  $('calib-start').disabled = !linkUp || !voice.on || !!voice.calib || voice.cancelling;
-  $('calib-cancel').disabled = !linkUp || !voice.calib || voice.cancelling;
-  $('calib-reset').disabled = !linkUp || !voice.saved || !!voice.calib;
+  const busy = !!voice.calib || voice.saving || voice.cancelling;
+  $('calib-start').disabled = !linkUp || !voice.on || busy;
+  $('calib-cancel').disabled = !linkUp || !busy || voice.cancelling;
+  $('calib-reset').disabled = !linkUp || !voice.saved || busy;
   $('calib-saved').textContent = voice.saved ? 'A calibration is saved and in use.' : 'No calibration saved. Mope uses the default settings.';
 }
 

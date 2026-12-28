@@ -16,6 +16,8 @@ import { after, before, describe, test } from 'node:test';
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const chromePath = process.env.CHROME;
 const WIDTH = 300; // the narrowest the OBS dock is used at
+// the first device in tools/mock-server.mjs
+const USB_ID = '{0.0.1.00000000}.{5d1c0f7e-2a3b-4c5d-8e9f-0a1b2c3d4e5f}';
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 // Records every message the panel sends, so tests can check what each control sent.
@@ -49,7 +51,7 @@ async function startMock(env = {}) {
   const token = randomBytes(12).toString('hex');
   // the caller's own VOICE, TRACKING and CALIB_SPEED must not leak into the mock
   const childEnv = { ...process.env };
-  for (const key of ['VOICE', 'TRACKING', 'CALIB_SPEED']) delete childEnv[key];
+  for (const key of ['VOICE', 'TRACKING', 'CALIB_SPEED', 'CALIB_SAVE_MS']) delete childEnv[key];
   Object.assign(childEnv, { PORT: String(port), TOKEN: token }, env);
   const child = spawn(process.execPath, [path.join(repo, 'tools/mock-server.mjs')], { cwd: repo, env: childEnv, stdio: ['pipe', 'pipe', 'pipe'] });
   let out = '';
@@ -166,7 +168,8 @@ describe('panel voice section', { concurrency: false }, () => {
     await page.call('Runtime.enable');
     await page.call('Page.addScriptToEvaluateOnNewDocument', { source: RECORDER });
     await page.call('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: 900, deviceScaleFactor: 1, mobile: false });
-    mock = await startMock({ CALIB_SPEED: '20' });
+    // the profile takes 2.5 s to fit, so the "Saving" state can be seen and tested
+    mock = await startMock({ CALIB_SPEED: '20', CALIB_SAVE_MS: '2500' });
     demo = await startMock({ VOICE: 'demo' });
   });
 
@@ -218,10 +221,17 @@ describe('panel voice section', { concurrency: false }, () => {
     const before = await countSent({ t: 'mics' });
     await clickIn('mic-refresh');
     await until('refresh sends mics', `window.__sent.filter(m => m.t === 'mics').length > ${before}`);
-    await until('two microphones listed', `document.getElementById('mic').options.length === 2`);
-    await setValue('mic', 'usb', 'change');
-    await waitSent({ t: 'mic', id: 'usb' });
-    await until('usb picked', `document.getElementById('mic').value === 'usb'`);
+    // "System default" is offered beside the two devices, and it is the initial choice
+    await until('devices listed beside system default', `document.getElementById('mic').options.length === 3`);
+    assert.equal(await page.evaluate(`document.getElementById('mic').value`), 'default');
+    assert.equal(await page.evaluate(`document.getElementById('mic').options[0].textContent`), 'System default');
+    await setValue('mic', USB_ID, 'change');
+    await waitSent({ t: 'mic', id: USB_ID });
+    await until('usb device picked', `document.getElementById('mic').value === ${JSON.stringify(USB_ID)}`);
+    // and back to following the system default
+    await setValue('mic', 'default', 'change');
+    await waitSent({ t: 'mic', id: 'default' });
+    await until('system default picked again', `document.getElementById('mic').value === 'default'`);
 
     // tuning
     await openFold('tuning');
@@ -289,11 +299,17 @@ describe('panel voice section', { concurrency: false }, () => {
     mock.command('weak');
     await sleep(100);
     await clickIn('calib-start');
+    // after the last step the panel waits for the fit: Saving, Start off, Cancel on
+    await until('saving shown after the last step', `${text('calib-note')}.startsWith('Saving')`, 8000);
+    assert.equal(await page.evaluate(`document.getElementById('calib-start').disabled`), true, 'Start was enabled while saving');
+    assert.equal(await page.evaluate(`document.getElementById('calib-cancel').disabled`), false, 'Cancel was disabled while saving');
+    assert.equal(await page.evaluate(`document.querySelectorAll('#calib-steps li.done').length`), 7, 'steps not all done while saving');
     await until('calibration saved', `${text('calib-saved')}.includes('saved and in use')`, 8000);
     const steps = await page.evaluate('window.__steps');
     assert.equal(steps.join(' '), 'quiet talk aa ih ou ee oh', `steps seen: ${steps.join(' ')}`);
     const notes = await page.evaluate('window.__notes');
     assert.ok(notes.some(n => n.includes('not clear enough')), 'the weak talk step did not say it repeats');
+    assert.ok(!notes.some(n => n.includes('Stopped before it finished')), 'a finished run was reported as stopped during the fit');
     assert.equal(await page.evaluate(`document.querySelectorAll('#calib-steps li').length`), 7);
     await until('saved note', `${text('calib-note')}.startsWith('Calibration saved')`);
 
@@ -312,19 +328,47 @@ describe('panel voice section', { concurrency: false }, () => {
   });
 
   test('every fault has its own plain message and clears when fixed', async () => {
-    const codes = ['no_mic', 'lost', 'busy', 'denied', 'silent', 'model_bad'];
-    const messages = new Set();
-    for (const code of codes) {
+    // each code must show its own phrase, so a swapped message fails
+    const phrases = {
+      no_mic: 'No microphone was found',
+      lost: 'stopped or was unplugged',
+      busy: 'exclusive mode',
+      denied: 'Windows will not give Mope the microphone',
+      silent: 'no sound comes in',
+      model_bad: 'could not be read',
+    };
+    for (const [code, phrase] of Object.entries(phrases)) {
+      // clear first, so the wait cannot see the previous fault's text
+      mock.command('fault none');
+      await until(`${code}: message cleared`, `document.getElementById('voice-fault').hidden === true`);
       mock.command(`fault ${code}`);
-      await until(`${code} message`, `${text('voice-fault')}.length > 20`);
+      await until(`${code}: its own message`, `${text('voice-fault')}.includes(${JSON.stringify(phrase)})`);
       const message = await page.evaluate(text('voice-fault'));
       assert.ok(!message.includes(code), `${code} message shows the raw code`);
-      messages.add(message);
+      for (const [other, otherPhrase] of Object.entries(phrases)) {
+        if (other !== code) assert.ok(!message.includes(otherPhrase), `${code} shows ${other}'s message`);
+      }
     }
-    assert.equal(messages.size, codes.length, 'two faults share a message');
     mock.command('fault none');
     await until('fault message cleared', `document.getElementById('voice-fault').hidden === true`);
     assert.equal(await page.evaluate(`document.body.textContent.includes('Speakers can trigger the mouth too')`), true);
+  });
+
+  test('a source fault clears the level meter; a silent mic does not', async () => {
+    await until('meter reading before faults', `${text('meter-db')}.includes('dB')`);
+    mock.command('fault silent');
+    await sleep(400);
+    assert.equal(await page.evaluate(`${text('meter-db')}.includes('dB')`), true, 'silent cleared the meter');
+    for (const code of ['no_mic', 'lost', 'busy', 'denied']) {
+      mock.command(`fault ${code}`);
+      await until(`${code}: no signal`, `${text('meter-db')} === 'No signal'`);
+      await sleep(400); // the mock sends no level now; the old reading must not come back
+      assert.equal(await page.evaluate(`${text('meter-db')} === 'No signal'`), true, `${code} shows a stale level`);
+      assert.equal(await page.evaluate(`parseFloat(document.getElementById('meter-fill').style.width) === 0`), true, `${code} left the bar filled`);
+      assert.equal(await page.evaluate(`document.getElementById('meter').classList.contains('speech')`), false, `${code} left speech lit`);
+      mock.command('fault none');
+      await until(`${code}: level back`, `${text('meter-db')}.includes('dB')`);
+    }
   });
 
   test('basic mode says so, and moods it cannot send are switched off', async () => {
