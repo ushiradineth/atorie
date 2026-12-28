@@ -82,9 +82,10 @@ export async function runShots(outDir, specs, options = {}) {
   const server = await serve(options.root);
   const port = server.address().port;
   const profile = await mkdtemp(path.join(os.tmpdir(), 'mope-shots-'));
+  const { width = 1100, height = 760, chromeArgs = [], fakeClock = true } = options;
   const chrome = spawn(chromePath, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
-    '--window-size=1100,760', '--hide-scrollbars', '--force-device-scale-factor=1',
-    process.platform === 'darwin' ? '--use-angle=metal' : '--enable-unsafe-swiftshader', 'about:blank'], { stdio: 'ignore' });
+    `--window-size=${width},${height}`, '--hide-scrollbars', '--force-device-scale-factor=1',
+    process.platform === 'darwin' ? '--use-angle=metal' : '--enable-unsafe-swiftshader', ...chromeArgs, 'about:blank'], { stdio: 'ignore' });
   const failures = [];
   let spawnError;
   chrome.on('error', error => { spawnError = error; });
@@ -125,8 +126,8 @@ export async function runShots(outDir, specs, options = {}) {
     // no external requests: the page must render the same whether or not the network is up
     await call('Network.enable');
     await call('Network.setBlockedURLs', { urls: ['https://fonts.googleapis.com/*', 'https://fonts.gstatic.com/*', 'https://cdnjs.cloudflare.com/*'] });
-    await call('Page.addScriptToEvaluateOnNewDocument', { source: FAKE_CLOCK + (options.initScript || '') });
-    await call('Emulation.setDeviceMetricsOverride', { width: 1100, height: 760, deviceScaleFactor: 1, mobile: false });
+    await call('Page.addScriptToEvaluateOnNewDocument', { source: (fakeClock ? FAKE_CLOCK : 'window.__errs = [];') + (options.initScript || '') });
+    await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
     await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
     const records = [];
     const session = { call, evalJs, origin: `http://127.0.0.1:${port}` };
@@ -142,7 +143,7 @@ export async function runShots(outDir, specs, options = {}) {
       }
       // setup runs before the first frame, so it changes the animation from the start
       if (js) await evalJs(js);
-      await evalJs(`window.__advance(${advance})`);
+      if (fakeClock) await evalJs(`window.__advance(${advance})`);
       const result = after ? await evalJs(after) : undefined;
       const errs = [...pageErrors, ...(await evalJs('window.__errs.join("\\n")')).split('\n').filter(Boolean)];
       records.push({ name, errors: errs, result });

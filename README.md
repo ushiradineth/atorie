@@ -52,6 +52,23 @@ already uses that shortcut, the panel says so.
 Only which key group is pressed leaves the tracking program, as one of a fixed set of block numbers. Mope
 never records or sends the keys themselves.
 
+### If he lags in OBS
+
+Do these in order:
+
+1. In OBS, go to Settings > Advanced and tick **Enable Browser Source Hardware Acceleration**. Restart OBS.
+   Without it your processor draws him, which is many times slower.
+2. In the Browser source's properties, make the width and height no bigger than you need. Leave the source at
+   60 fps, or set it to 30 fps. Do not go below 30.
+3. Cap your game's frame rate, for example at your monitor's refresh rate. A game with no cap can take the
+   whole graphics card and leave nothing for OBS.
+
+He also helps himself. In OBS he draws at most 60 times a second, and 30 when nothing is happening. If frames
+keep arriving late, he lowers his own quality in steps: softer shadow detail first, then fewer shadow updates,
+then a lower picture resolution. He climbs back slowly when there is room again. His movements stay on time:
+on a slow PC he skips frames and never plays in slow motion. A source set below about 22 fps looks the same to
+him as a slow PC, so it keeps him at low quality.
+
 ### Voice setup and calibration
 
 1. In the panel, open **Voice**, turn it on, and choose your microphone with **Microphone**. Use

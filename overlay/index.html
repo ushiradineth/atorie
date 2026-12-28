@@ -83,7 +83,7 @@ const hull=t=>{const m=new T.MeshBasicMaterial({color:INK,side:T.BackSide,polygo
   m.customProgramCacheKey=()=>'hull'+t;m.userData.outline=t;return m};
 const LINE=hull(.045),THIN=hull(.028),FLN=hull(.015);
 const solid=(geo,mat,line=LINE)=>{const m=new T.Mesh(geo,mat);m.castShadow=true;if(line)m.add(new T.Mesh(geo,line));return m};
-const ball=(a,b,c,mat,line)=>solid(new T.SphereGeometry(1,40,28).scale(a,b,c),mat,line);
+const ball=(a,b,c,mat,line)=>{const g=new T.SphereGeometry(1,40,28).scale(a,b,c);g.userData.radii=[a,b,c];return solid(g,mat,line)};
 const box=(w,h,d,mat,t=.03)=>{const m=new T.Mesh(new T.BoxGeometry(w,h,d),mat);m.castShadow=m.receiveShadow=true;
   if(t)m.add(new T.Mesh(new T.BoxGeometry(w+2*t,h+2*t,d+2*t),new T.MeshBasicMaterial({color:INK,side:T.BackSide})));return m};
 const loft=(pts,rad,n=26,m=20)=>{const c=new T.CatmullRomCurve3(pts.map(p=>new T.Vector3(...p))),P=[],X=[],U=[],up=new T.Vector3(0,0,1),a=new T.Vector3(),b=new T.Vector3(),q=new T.Vector3();
@@ -166,7 +166,7 @@ const plaster=()=>{const g=new T.Group();[.6,-.6].forEach((a,i)=>{const b=box(.3
 { // Mope: a slumped dusk-blue blob whose floppy tip shows its mood
 const g=new T.Group(),h=new T.Group(),skin=reg('skin',toon(0xd99f78)),D=[1.42,1.2,1.16];g.add(h);
 const sg=new T.SphereGeometry(1,64,44),p=sg.attributes.position;
-for(let i=0;i<p.count;i++){let x=p.getX(i),y=p.getY(i),z=p.getZ(i);if(y<-.55)y=-.55+(y+.55)*.18;const w=1+.07*Math.max(0,-y);p.setXYZ(i,x*D[0]*w,y*D[1],z*D[2]*w)}sg.computeVertexNormals();h.add(solid(sg,skin));
+for(let i=0;i<p.count;i++){let x=p.getX(i),y=p.getY(i),z=p.getZ(i);if(y<-.55)y=-.55+(y+.55)*.18;const w=1+.07*Math.max(0,-y);p.setXYZ(i,x*D[0]*w,y*D[1],z*D[2]*w)}sg.computeVertexNormals();sg.userData.radii=[D[0]*.97,D[1]*.97,D[2]*.97];sg.userData.above=-.45;h.add(solid(sg,skin));
 h.userData.plaster=stick(plaster(),.82,.42,D,.02);h.add(h.userData.plaster);
 // ---- wardrobe: everything hangs off the head, so it turns and nods with him
 const wear=k=>{const o=new T.Group();h.add(o);hats[k]=o;return o};
@@ -230,7 +230,7 @@ const brim=(bx,bz,f,c)=>{const b=new T.SphereGeometry(1,84,28),p=b.attributes.po
  for(let v=0;v<=8;v++)for(let i=0;i<=W;i++)P.push(...pt(i/W*Math.PI*2,v/8));for(let v=0;v<8;v++)for(let i=0;i<W;i++){const o=v*(W+1)+i,d=o+W+1;X.push(o,d,o+1,o+1,d,d+1)}
  const mg=new T.BufferGeometry();mg.setAttribute('position',new T.Float32BufferAttribute(P,3));mg.setIndex(X);mg.computeVertexNormals();c.side=T.DoubleSide;M.add(solid(mg,c));
  const e=[...Array(W)].map((_,i)=>new T.Vector3(...pt(i/W*Math.PI*2,0)));M.add(solid(new T.TubeGeometry(new T.CatmullRomCurve3(e,true),180,.13,12,true),c,THIN));
- const e2=e.map(p=>new T.Vector3(p.x*1.05,p.y-.17,p.z*1.05));M.add(solid(new T.TubeGeometry(new T.CatmullRomCurve3(e2,true),180,.12,12,true),c,THIN));
+ const e2=e.map(p=>new T.Vector3(p.x*1.05,p.y-.17,p.z*1.05));const roll=new T.TubeGeometry(new T.CatmullRomCurve3(e2,true),180,.12,12,true);roll.userData.closed=true;M.add(solid(roll,c,THIN));
  // knit ribs along the bottom
  for(let i=0;i<40;i++){const a=i/40*Math.PI*2,p=pt(a,.93),m=ball(.095,.13,.07,c,THIN);m.position.set(...p);m.rotation.y=a;M.add(m)}
  fan.cord=[-1,1].map(q=>{const w=at(new T.Group(),q*.42,-.52,1.36);w.add(solid(loft([[0,0,0],[q*.02,-.16,.05],[q*.01,-.36,.03]],[.035,.035,.035]),toon(0xf3ecff),THIN),at(ball(.055,.08,.055,reg('hoodie.trim',toon(0xffb84d)),THIN),q*.01,-.38,.03));M.add(w);return w})}
@@ -241,7 +241,7 @@ const hand=q=>{const o=new T.Group(),p=new T.Group();o.add(p);p.scale.setScalar(
   for(const x of[-.115,.115]){const pt=(y,k=1.03)=>[x*(1+(.08-y)*.5),y*k,.07+PD[2]*k*Math.sqrt(1-(x/PD[0])**2-(y/PD[1])**2)];p.add(new T.Mesh(loft([pt(.115),pt(.05),pt(-.03),pt(-.1)],[.008,.017,.019,.017,.008],14,8),flat(INK)))}
   o.userData.p=p;
   // a short ribbed cuff, wider than the hand and flat at the back
-  o.add(at(solid(new T.CylinderGeometry(.3,.35,.2,32).rotateX(Math.PI/2).scale(1,.72,1),fan.knit,THIN),0,.04,-.2));
+  const cuff=new T.CylinderGeometry(.3,.35,.2,32).rotateX(Math.PI/2).scale(1,.72,1);cuff.userData.cuff=true;o.add(at(solid(cuff,fan.knit,THIN),0,.04,-.2));
   for(let i=0;i<16;i++){const a=i/16*Math.PI*2;o.add(at(ball(.075,.07,.085,fan.knit,FL),Math.cos(a)*.285,.04+Math.sin(a)*.2,-.09))}
   o.userData.f=f;
   return o};
@@ -341,13 +341,16 @@ const MY=-.28,MN=32,MR=10,INKR=.022;
  }finally{Math.random=random}
 }
 
-// ---- input: these three calls are all a desktop helper would need to drive it
 const now=()=>performance.now()/1000;
+// ---- input: these three calls are all a desktop helper would need to drive it
 const inp={x:0,y:0,mt:-9,click:0,kt:-9,rt:-9,last:now(),heat:0};
+// stream mode draws up to 60 times a second for a few seconds after anything happens, else 30
+const pace={woke:now(),dirty:true};
+const wake=()=>{pace.woke=now()};
 const buddy=window.buddy={
-  mouse(x,y){inp.x=x*2-1;inp.y=y*2-1;inp.mt=inp.last=now()},
-  click(d){inp.click=d?1:0;inp.mt=inp.last=now()},
-  key(code,d){const k=keys[code]||keys[anyKey[code.length%4]],u=k.userData;if(d){if(!u.held.has(code)){inp.heat=Math.min(1.25,inp.heat+.075);hit(k)}u.held.add(code);inp.kt=inp.last=now();if(u.col>6.9)inp.rt=now()}else u.held.delete(code);u.down=u.held.size?1:0}};
+  mouse(x,y){wake();inp.x=x*2-1;inp.y=y*2-1;inp.mt=inp.last=now()},
+  click(d){wake();inp.click=d?1:0;inp.mt=inp.last=now()},
+  key(code,d){wake();const k=keys[code]||keys[anyKey[code.length%4]],u=k.userData;if(d){if(!u.held.has(code)){inp.heat=Math.min(1.25,inp.heat+.075);hit(k)}u.held.add(code);inp.kt=inp.last=now();if(u.col>6.9)inp.rt=now()}else u.held.delete(code);u.down=u.held.size?1:0}};
 let wearing='shu',who='mope',mood='auto',over=false,demo=null,touched=false;
 const character=window.MOPE_CHARACTER;
 const voice={on:false,open:0,v:[1,0,0,0,0],mood:'neutral',level:0,laugh:false,laughLevel:1,
@@ -362,11 +365,11 @@ let selectedMood={mood:'neutral',level:0};
 const unit=n=>typeof n==='number'&&Number.isFinite(n)&&n>=0&&n<=1;
 buddy.mouth=(open,v)=>{
   if(!unit(open)||!Array.isArray(v)||v.length!==5||!v.every(unit)||Math.abs(v.reduce((a,b)=>a+b,0)-1)>.03)return;
-  voice.on=true;voice.open=open;voice.v=v.slice();const loud=spoken();if(loud>.08){inp.last=now();if(voice.lastOpen<=.08)voice.phrase++;}voice.lastOpen=loud;
+  wake();voice.on=true;voice.open=open;voice.v=v.slice();const loud=spoken();if(loud>.08){inp.last=now();if(voice.lastOpen<=.08)voice.phrase++;}voice.lastOpen=loud;
 };
-buddy.voiceMood=(mood,level)=>{if(!character.moods.includes(mood)||!unit(level))return;if(mood==='surprised'&&voice.mood!=='surprised')surpriseAt=now();voice.on=true;voice.mood=mood;voice.level=level};
-buddy.laugh=(on,level=1)=>{if(typeof on!=='boolean'||!unit(level))return;voice.on=true;voice.laugh=on;voice.laughLevel=level;if(on)inp.last=now()};
-buddy.hush=()=>{voice.on=false;voice.open=0;voice.mood='neutral';voice.level=0;voice.laugh=false;voice.lastOpen=0;voice.phrase=0};
+buddy.voiceMood=(mood,level)=>{if(!character.moods.includes(mood)||!unit(level))return;wake();if(mood==='surprised'&&voice.mood!=='surprised')surpriseAt=now();voice.on=true;voice.mood=mood;voice.level=level};
+buddy.laugh=(on,level=1)=>{if(typeof on!=='boolean'||!unit(level))return;wake();voice.on=true;voice.laugh=on;voice.laughLevel=level;if(on)inp.last=now()};
+buddy.hush=()=>{wake();voice.on=false;voice.open=0;voice.mood='neutral';voice.level=0;voice.laugh=false;voice.lastOpen=0;voice.phrase=0};
 buddy.blink=on=>{blinks=!!on};
 const hands=[0,1].map(i=>({p:new T.Vector3(i?-1:1,.5,1.5),t:new T.Vector3(),k:keys[i?'KeyJ':'KeyF'],tap:0,fum:0}));
 const tmp=new T.Vector3();
@@ -381,7 +384,7 @@ for(const n of['pointerup','pointercancel'])addEventListener(n,()=>{if(inp.click
 addEventListener('keydown',e=>{if(e.repeat)return;mine();buddy.key(e.code||'KeyF',true);if(e.code==='Space'&&e.target===document.body)e.preventDefault()});
 addEventListener('keyup',e=>buddy.key(e.code||'KeyF',false));
 }
-const release=()=>{for(const c in keys){keys[c].userData.down=0;keys[c].userData.held.clear()};inp.click=0};
+const release=()=>{wake();for(const c in keys){keys[c].userData.down=0;keys[c].userData.held.clear()};inp.click=0};
 addEventListener('blur',release);
 
 // ---- demo typist
@@ -415,7 +418,302 @@ const pick=(id,val,fn)=>{const el=$(id),set=v=>{el.querySelectorAll('button').fo
   let v=val;try{v=LS['buddy3-'+id]||val}catch(e){}let ready=false;set(el.querySelector('[data-v="'+v+'"]')?v:val);ready=true;return set};
 scene.add(buddies.mope.g,...buddies.mope.hands);
 const allKeys=[...new Set(Object.values(keys))];
-let place='shop';const parts=()=>{const f=place!=='room';room.visible=place==='room';shop.visible=place==='shop';lamp.visible=!f&&!!show.lamp;deskLantern.visible=f&&!!show.lamp;
+
+// ---- drawing cost
+// Only the drawing changes. The meshes built above stay as they are: they are moved, recoloured, measured
+// and projected as before, but layer 1 keeps the camera from drawing them one at a time.
+// 1. prune: for each part, leave out the triangles that no pose can show.
+// 2. batch: parts that can share a program are drawn in one call, each with its own matrices and colour,
+//    by the same arithmetic three would have used, so that no pixel changes.
+const CAMERAS=[11,18,40].map(d=>new T.Vector3(0,d*.36+.6,d)),SUNWARD=sun.position.clone().normalize();
+const opaque=o=>o.isMesh&&!o.material.transparent&&(o.material.isMeshToonMaterial||o.material.isMeshBasicMaterial);
+// every pose of the envelope, as the camera and the sun see it from inside `root`; near-equal ones count once
+function viewpoints(root,env,middle){
+  const saved=env.map(e=>[e.o.position.clone(),e.o.rotation.clone()]),eyes=new Map(),suns=new Map(),to=new T.Vector3();
+  const spread=r=>{if(!r)return[null];const n=Math.ceil((r[1]-r[0])/.45)+1;return[...Array(n)].map((_,i)=>r[0]+(r[1]-r[0])*i/(n-1))};
+  const once=(set,d,value)=>set.set(Math.round(d.x*6)+','+Math.round(d.y*6)+','+Math.round(d.z*6),value);
+  const visit=i=>{
+    if(i===env.length){root.updateWorldMatrix(true,false);const inverse=root.matrixWorld.clone().invert();
+      for(const c of CAMERAS){const eye=c.clone().applyMatrix4(inverse);once(eyes,to.subVectors(eye,middle).normalize(),eye)}
+      const sun=SUNWARD.clone().transformDirection(inverse);once(suns,sun,sun);return}
+    const e=env[i];
+    for(const at of e.at||[null])for(const x of spread(e.x))for(const y of spread(e.y))for(const z of spread(e.z)){
+      if(at)e.o.position.set(...at);if(x!==null)e.o.rotation.x=x;if(y!==null)e.o.rotation.y=y;if(z!==null)e.o.rotation.z=z;visit(i+1)}
+  };
+  visit(0);
+  env.forEach((e,i)=>{e.o.position.copy(saved[i][0]);e.o.rotation.copy(saved[i][1])});root.updateWorldMatrix(true,false);
+  return {eyes:[...eyes.values()],suns:[...suns.values()]};
+}
+// Does the line from a point towards `d` pass well inside a solid? Both are given in the solid's own space,
+// and `from`..`to` says how much of the line counts.
+function through(g,px,py,pz,dx,dy,dz,from,to){
+  const u=g.userData,r=u.radii;
+  if(r){
+    const x=px/r[0],y=py/r[1],z=pz/r[2],a=dx/r[0],b=dy/r[1],c=dz/r[2];
+    const t=Math.max(from,Math.min(to,-(x*a+y*b+z*c)/(a*a+b*b+c*c)));
+    return (x+t*a)**2+(y+t*b)**2+(z+t*c)**2<.93&&(u.above===undefined||py+t*dy>u.above);
+  }
+  // the cuff, a squashed tube closed at both ends (radius .35 at the back, .3 at the front)
+  const x=px/.29,y=py/.208,a=dx/.29,b=dy/.208,A=a*a+b*b,B=x*a+y*b,C=x*x+y*y-1,root=B*B-A*C;
+  if(root<=0)return false;
+  let low=(-B-Math.sqrt(root))/A,high=(-B+Math.sqrt(root))/A;
+  if(dz){const p=(-.09-pz)/dz,q=(.09-pz)/dz;low=Math.max(low,Math.min(p,q));high=Math.min(high,Math.max(p,q))}else if(Math.abs(pz)>=.09)return false;
+  return Math.max(low,from)<Math.min(high,to);
+}
+// The same for the sweater, which is open above and below: only a line through its side wall counts.
+function sweaterShell(D){
+  const rx=D[0]*1.02*.918*.97,rz=D[2]*1.03*.918*.97;
+  return (px,py,pz,dx,dy,dz,from,to)=>{
+    const x=px/rx,z=pz/rz,a=dx/rx,c=dz/rz,A=a*a+c*c,B=x*a+z*c,root=B*B-A*(x*x+z*z-1);
+    if(root<=0)return false;
+    for(const t of[(-B-Math.sqrt(root))/A,(-B+Math.sqrt(root))/A]){const y=py+t*dy;if(t>from&&t<to&&y>-1&&y<-.55)return true}
+    return false;
+  };
+}
+// Works out, for every mesh under `root` (except the subtrees in `skip`), which triangles to draw: in the
+// picture, those facing the camera (for ink, facing away) that no solid of this group covers; in the shadow
+// map, those facing away from the sun whose shadow no other solid casts already. `env` lists the objects
+// whose turning changes what the camera sees; a pose outside it draws the part whole.
+function prune(root,{skip=[],env=[],cull=true,shell=null,slack=.25}={}){
+  const skipped=new Set(skip),found=[];
+  const walk=(o,m)=>{for(const c of o.children){if(skipped.has(c)||!c.visible)continue;c.updateMatrix();const own=m.clone().multiply(c.matrix);
+    if(opaque(c))found.push({mesh:c,matrix:own,inverse:own.clone().invert(),centre:new T.Vector3()});walk(c,own)}};
+  walk(root,new T.Matrix4());
+  if(!found.length||!cull)return;
+  const middle=new T.Vector3();
+  for(const f of found){const g=f.mesh.geometry;g.computeBoundingSphere();f.centre.copy(g.boundingSphere.center).applyMatrix4(f.matrix);f.reach=g.boundingSphere.radius*f.matrix.getMaxScaleOnAxis();middle.add(f.centre)}
+  middle.divideScalar(found.length);
+  const views=viewpoints(root,env,middle),limit=Math.sin(slack);
+  const solids=found.filter(f=>(f.mesh.geometry.userData.radii||f.mesh.geometry.userData.cuff)&&f.mesh.material.side!==T.BackSide).sort((a,b)=>b.reach-a.reach);
+  const local=new T.Vector3(),way=new T.Vector3();
+  for(const f of found){
+    const g=f.mesh.geometry,m=f.mesh.material,hull=m.userData.outline||0,position=g.attributes.position,normal=g.attributes.normal,count=position.count;
+    const points=new Float32Array(count*3),p=new T.Vector3(),n=new T.Vector3();
+    for(let i=0;i<count;i++){p.fromBufferAttribute(position,i);if(hull){n.fromBufferAttribute(normal,i).normalize();p.addScaledVector(n,hull)}points[i*3]=p.x;points[i*3+1]=p.y;points[i*3+2]=p.z}
+    const eyes=views.eyes.map(e=>e.clone().applyMatrix4(f.inverse)),suns=views.suns.map(d=>d.clone().transformDirection(f.inverse));
+    const near=solids.filter(o=>o.centre.distanceTo(f.centre)<o.reach+f.reach+.05);
+    // the shell stands for the sweater itself, so only the small round bumps on it may ask it
+    const wrap=shell&&g.userData.radii?shell:null,covers=near.length+(wrap?1:0);
+    // each near solid (and after them the shell) has its own space: points and eyes are carried into it once
+    const spaces=near.map(o=>({g:o.mesh.geometry,into:o.inverse.clone().multiply(f.matrix)}));
+    if(wrap)spaces.push({g:null,into:f.matrix});
+    const carry=(space,v)=>{
+      if(!space.points){space.points=new Float32Array(count*3).fill(NaN);space.eyes=eyes.map(e=>e.clone().applyMatrix4(space.into));space.suns=suns.map(d=>d.clone().transformDirection(space.into))}
+      const at=space.points,i=v*3;if(at[i]!==at[i]){local.fromArray(points,i).applyMatrix4(space.into);at[i]=local.x;at[i+1]=local.y;at[i+2]=local.z}
+    };
+    // is vertex v hidden from every eye by cover k? (0: not asked yet)
+    const seenBy=new Int8Array(count*covers);
+    const hides=(v,k)=>{
+      let answer=seenBy[v*covers+k];
+      if(!answer){const space=spaces[k];carry(space,v);const at=space.points,i=v*3,x=at[i],y=at[i+1],z=at[i+2];
+        answer=seenBy[v*covers+k]=space.eyes.every(eye=>space.g?through(space.g,x,y,z,eye.x-x,eye.y-y,eye.z-z,0,1):wrap(x,y,z,eye.x-x,eye.y-y,eye.z-z,0,1))?1:-1}
+      return answer>0;
+    };
+    // does cover k shade vertex v, whichever way the sun is seen from here?
+    const shadeBy=new Int8Array(count*covers);
+    const shades=(v,k)=>{
+      let answer=shadeBy[v*covers+k];
+      if(!answer){const space=spaces[k];carry(space,v);const at=space.points,i=v*3,x=at[i],y=at[i+1],z=at[i+2];
+        answer=shadeBy[v*covers+k]=space.suns.every(d=>space.g?through(space.g,x,y,z,d.x,d.y,d.z,-99,99):wrap(x,y,z,d.x,d.y,d.z,-99,99))?1:-1}
+      return answer>0;
+    };
+    const index=g.index?g.index.array:null,total=index?index.length:count,main=[],shadow=[];
+    const closed=!!(g.userData.radii||g.userData.cuff||g.userData.closed);
+    // a closed solid hides its own inside from the camera, even when its material draws both sides
+    const side=m.side===T.DoubleSide&&closed?T.FrontSide:m.side,away=side===T.BackSide?-1:1;
+    // a solid may only be left out of the shadow map for a larger one, so two cannot each rely on the other
+    const own=near.findIndex(o=>o.mesh.geometry===g),first=own<0?near.length:own;
+    // One convex solid hiding it from every eye: it is then hidden from every view between those eyes too.
+    const covered=(a,b,c)=>{for(let k=0;k<covers;k++)if(hides(a,k)&&hides(b,k)&&hides(c,k))return true;return false};
+    for(let i=0;i<total;i+=3){
+      const a=index?index[i]:i,b=index?index[i+1]:i+1,c=index?index[i+2]:i+2;
+      const ax=points[a*3],ay=points[a*3+1],az=points[a*3+2];
+      const ux=points[b*3]-ax,uy=points[b*3+1]-ay,uz=points[b*3+2]-az,vx=points[c*3]-ax,vy=points[c*3+1]-ay,vz=points[c*3+2]-az;
+      let nx=uy*vz-uz*vy,ny=uz*vx-ux*vz,nz=ux*vy-uy*vx;const size=Math.hypot(nx,ny,nz);
+      if(!(size>1e-12))continue;
+      nx/=size;ny/=size;nz/=size;
+      let seen=side===T.DoubleSide;
+      for(let e=0;!seen&&e<eyes.length;e++){const x=eyes[e].x-ax,y=eyes[e].y-ay,z=eyes[e].z-az;seen=away*(nx*x+ny*y+nz*z)>-limit*Math.sqrt(x*x+y*y+z*z)}
+      if(seen&&covers)seen=!covered(a,b,c);
+      if(seen)main.push(a,b,c);
+      // the shadow pass draws the side away from the sun, or both
+      if(!f.mesh.castShadow)continue;
+      if(m.side!==T.DoubleSide&&!suns.some(d=>away*(nx*d.x+ny*d.y+nz*d.z)<limit))continue;
+      let cast=false;
+      for(let k=0;!cast&&k<covers;k++)if((k<first||k>=near.length)&&!(k<near.length&&near[k].mesh===f.mesh))cast=shades(a,k)&&shades(b,k)&&shades(c,k);
+      if(!cast)shadow.push(a,b,c);
+    }
+    f.mesh.userData.tris={main,shadow,env};
+  }
+}
+
+// ---- batches
+const batches=[],SHADOW_STEP=.001;
+// Where surfaces meet at the same depth, the one drawn last shows. So parts keep three's own order, by
+// material and then front to back, and a batch is a stretch of that order whose parts can share a program.
+function batch(){
+  const items=[];
+  // the voice mouth changes shape every frame, so its few meshes are drawn as they are, after the rest
+  const visit=o=>{if(o===V.mouth){o.traverse(c=>c.renderOrder=1e4);return}if(opaque(o))items.push(o);o.children.forEach(visit)};
+  visit(scene);
+  items.sort((a,b)=>a.material.id-b.material.id);
+  const space=Math.max(256,ren.capabilities.maxVertexUniforms)-40;
+  let run=null;const runs=[];
+  for(const o of items){
+    const m=o.material,toonish=m.isMeshToonMaterial,receive=o.receiveShadow,key=[toonish,m.side,m.polygonOffset,receive,m.map?m.map.uuid:''].join();
+    if(!run||run.key!==key||run.list.length>=run.most)runs.push(run={key,toonish,receive,list:[],most:Math.min(160,Math.floor(space/(5+(toonish?3:0)+(receive?4:0))))});
+    run.list.push(o);
+  }
+  runs.forEach((r,i)=>batches.push(makeBatch(r.list,r.toonish,r.receive,r.most,i)));
+}
+function makeBatch(meshes,toonish,receive,limit,order){
+  // array sizes come in four classes, so that few shader programs have to be compiled
+  const n=Math.min([2,8,40,160].find(size=>size>=meshes.length),limit),cast=meshes.some(o=>o.castShadow),m=meshes[0].material,parts=[];
+  const size=meshes.reduce((sum,o)=>sum+o.geometry.attributes.position.count,0);
+  const position=new Float32Array(size*3),normal=new Float32Array(size*3),uv=new Float32Array(m.map?size*2:0),part=new Float32Array(size),thick=new Float32Array(size);
+  let most=0,first=0;
+  meshes.forEach((mesh,id)=>{
+    const g=mesh.geometry,count=g.attributes.position.count;
+    position.set(g.attributes.position.array,first*3);normal.set(g.attributes.normal.array,first*3);
+    if(m.map)uv.set(g.attributes.uv.array,first*2);
+    part.fill(id,first,first+count);thick.fill(mesh.material.userData.outline||0,first,first+count);
+    const move=list=>{const moved=new Uint32Array(list.length);for(let i=0;i<list.length;i++)moved[i]=list[i]+first;return moved};
+    const tris=mesh.userData.tris,whole=move(g.index?g.index.array:[...Array(count).keys()]);
+    const entry={mesh,id,whole,main:tris?move(tris.main):whole,shadow:mesh.castShadow?tris?move(tris.shadow):whole:null,env:tris?tris.env:[],state:-1,depth:0,world:new Float64Array(16).fill(NaN),last:new Float32Array(16)};
+    most+=whole.length*(cast?2:1);parts.push(entry);first+=count;
+    mesh.layers.set(1);
+    // an outline sits exactly on its part, so it can share the part's matrix and never be recomputed
+    if(mesh.parent.isMesh&&!mesh.children.length&&mesh.position.lengthSq()===0&&mesh.quaternion.w===1&&mesh.scale.x*mesh.scale.y*mesh.scale.z===1){mesh.matrixWorld=mesh.parent.matrixWorld;mesh.updateMatrixWorld=()=>{}}
+  });
+  const geometry=new T.BufferGeometry(),attribute=(name,data,size)=>geometry.setAttribute(name,new T.BufferAttribute(data,size));
+  attribute('position',position,3);attribute('normal',normal,3);attribute('part',part,1);attribute('thick',thick,1);
+  if(m.map)attribute('uv',uv,2);
+  const index=new T.BufferAttribute(new Uint32Array(most),1).setUsage(T.DynamicDrawUsage);geometry.setIndex(index);
+  const arrays={partView:{value:new Float32Array(n*16)},partColor:{value:new Float32Array(n*3)}};
+  if(toonish)arrays.partNormal={value:new Float32Array(n*9)};
+  if(receive)arrays.partWorld={value:new Float32Array(n*16)};
+  const shaded={partShadow:{value:new Float32Array(cast?n*16:0)}};
+  const declare=(u,type,name)=>u[name]?`uniform ${type} ${name}[${n}];\n`:'';
+  const own=(s,uniforms,head)=>{Object.assign(s.uniforms,uniforms);
+    s.vertexShader='attribute float part;\nattribute float thick;\n'+head+s.vertexShader
+      .replace('#include <begin_vertex>','vec3 transformed=position;\nif(thick>0.)transformed=position+normalize(normal)*thick;')};
+  const swap=(s,chunk,from,to)=>{s.vertexShader=s.vertexShader.replace(`#include <${chunk}>`,T.ShaderChunk[chunk].split(from).join(to))};
+  const material=toonish?new T.MeshToonMaterial({gradientMap:ramp}):new T.MeshBasicMaterial();
+  material.side=m.side;material.map=m.map;material.polygonOffset=m.polygonOffset;material.polygonOffsetFactor=m.polygonOffsetFactor;material.polygonOffsetUnits=m.polygonOffsetUnits;
+  material.onBeforeCompile=s=>{
+    own(s,arrays,declare(arrays,'mat4','partView')+declare(arrays,'mat3','partNormal')+declare(arrays,'mat4','partWorld')+declare(arrays,'vec3','partColor')+'varying vec3 vPart;\n');
+    s.vertexShader=s.vertexShader.replace('#include <uv_vertex>','vPart=partColor[int(part+.5)];\n#include <uv_vertex>');
+    if(toonish)swap(s,'defaultnormal_vertex','normalMatrix','partNormal[int(part+.5)]');
+    swap(s,'project_vertex','modelViewMatrix','partView[int(part+.5)]');
+    if(receive)swap(s,'worldpos_vertex','modelMatrix','partWorld[int(part+.5)]');
+    s.fragmentShader='varying vec3 vPart;\n'+s.fragmentShader.replace('vec4( diffuse, opacity )','vec4( diffuse * vPart, opacity )');
+  };
+  material.customProgramCacheKey=()=>'batch'+n+receive;
+  const mesh=new T.Mesh(geometry,material);
+  mesh.frustumCulled=false;mesh.matrixAutoUpdate=false;mesh.receiveShadow=receive;mesh.castShadow=cast;
+  mesh.renderOrder=order;
+  if(cast){
+    const depth=new T.MeshDepthMaterial({depthPacking:T.RGBADepthPacking});
+    depth.onBeforeCompile=s=>{own(s,shaded,declare(shaded,'mat4','partShadow'));swap(s,'project_vertex','modelViewMatrix','partShadow[int(part+.5)]')};
+    depth.customProgramCacheKey=()=>'batchDepth'+n;mesh.customDepthMaterial=depth;
+  }
+  const entry={mesh,parts,index,arrays,shaded,main:0,shadows:0};
+  // between draws the range is the shadow pass's
+  mesh.onBeforeRender=()=>geometry.setDrawRange(0,entry.main);
+  mesh.onAfterRender=()=>geometry.setDrawRange(entry.main,entry.shadows);
+  mesh.onAfterRender();scene.add(mesh);
+  return entry;
+}
+const view=new T.Matrix4(),turned=new T.Matrix3();
+let frames=0;
+function outside(env){
+  if(env.frame===frames)return env.out;
+  env.frame=frames;env.out=true;
+  for(const e of env){const r=e.o.rotation;
+    if(e.x&&(r.x<e.x[0]-.001||r.x>e.x[1]+.001)||e.y&&(r.y<e.y[0]-.001||r.y>e.y[1]+.001)||e.z&&e.z[1]-e.z[0]<6&&(r.z<e.z[0]-.001||r.z>e.z[1]+.001))return true}
+  return env.out=false;
+}
+// Brings the batches up to date with the meshes they stand for. Returns true if a shadow has changed.
+const seenFrom=new Float64Array(16).fill(NaN);
+// copies `matrix` into `kept` from `from` on, and says whether that changed anything
+function changedFrom(matrix,kept,from){
+  const e=matrix.elements;let i=0;while(i<16&&e[i]===kept[from+i])i++;
+  if(i===16)return false;
+  for(;i<16;i++)kept[from+i]=e[i];return true;
+}
+function sync(){
+  let moved=false;
+  const looked=changedFrom(cam.matrixWorldInverse,seenFrom,0);frames++;
+  for(const b of batches){
+    const {arrays,shaded}=b;let changed=false;
+    for(const p of b.parts){
+      const id=p.id;
+      let state=outside(p.env)?2:1;for(let o=p.mesh;o;o=o.parent)if(!o.visible){state=0;break}
+      if(state!==p.state){p.state=state;changed=true;p.world.fill(NaN);if(p.shadow)moved=true}
+      if(!state)continue;
+      const c=p.mesh.material.color,at=id*3;arrays.partColor.value[at]=c.r;arrays.partColor.value[at+1]=c.g;arrays.partColor.value[at+2]=c.b;
+      const world=p.mesh.matrixWorld;
+      // most parts stand still from one frame to the next
+      if(!changedFrom(world,p.world,0)&&!looked)continue;
+      view.multiplyMatrices(cam.matrixWorldInverse,world);arrays.partView.value.set(view.elements,id*16);p.depth=view.elements[14];
+      if(arrays.partNormal)arrays.partNormal.value.set(turned.getNormalMatrix(view).elements,id*9);
+      if(arrays.partWorld)arrays.partWorld.value.set(world.elements,id*16);
+      if(p.shadow){view.multiplyMatrices(sun.shadow.camera.matrixWorldInverse,world);shaded.partShadow.value.set(view.elements,id*16);
+        const e=world.elements;if(!moved)for(let i=0;i<15;i++)if(Math.abs(e[i]-p.last[i])>SHADOW_STEP){moved=true;break}}
+    }
+    // parts of one material are drawn front to back, as three would draw them
+    for(let i=1,a=b.parts[0];!changed&&i<b.parts.length;i++){const p=b.parts[i];if(!p.state)continue;
+      if(a.state&&a.mesh.material===p.mesh.material&&(p.depth>a.depth||p.depth===a.depth&&p.mesh.id<a.mesh.id))changed=true;a=p}
+    if(!changed)continue;
+    b.parts.sort((p,q)=>p.mesh.material.id-q.mesh.material.id||q.depth-p.depth||p.mesh.id-q.mesh.id);
+    const list=b.index.array;let at=0;
+    for(const p of b.parts)if(p.state){const t=p.state===2?p.whole:p.main;list.set(t,at);at+=t.length}
+    b.main=at;
+    for(const p of b.parts)if(p.state&&p.shadow){const t=p.state===2?p.whole:p.shadow;list.set(t,at);at+=t.length}
+    b.shadows=at-b.main;b.index.updateRange.count=at;b.index.needsUpdate=true;b.mesh.visible=at>0;b.mesh.onAfterRender();
+  }
+  return moved;
+}
+
+// ---- set up. Three's random UUIDs must not move the blink and demo sequence
+{const shared=Math.random;let serial=0;Math.random=()=>((serial=(serial+0x9e3779b9)>>>0)/4294967296);
+ const B=buddies.mope,head=[{o:B.g,at:[[0,1.12,-1.3]]},{o:B.h,x:[-.6,.7],y:[-.7,.7],z:[-.4,.4]}],body={o:B.g,at:[[0,1.02,-1.25],[0,1.3,-1.5]]};
+ scene.updateMatrixWorld(true);
+ prune(B.h,{env:head,skip:[...Object.values(hats),...Object.values(fan.hair),B.glasses,...B.eyes,...B.underEyes,...Object.values(B.m),...fan.bags,V.root,B.h.userData.plaster]});
+ for(const k in fan.hair)prune(fan.hair[k],{env:head});
+ for(const k in hats){const hat=hats[k],tip=hat.userData.tip,env=[...head,{o:hat,x:[-.35,.35],z:[-.35,.35]}];
+   prune(hat,{env,skip:[...(tip?[tip]:[]),...swing]});if(tip)prune(tip,{env:[...env,{o:tip,z:[-.5,.5]}],skip:swing})}
+ prune(fan.M,{env:[body],skip:fan.cord,shell:sweaterShell(B.D)});
+ for(const w of fan.cord)prune(w,{env:[body]});
+ for(const o of B.hands){const env=[{o,at:[[-1.7,.45,1.55],[0,.7,1.45],[1.7,.7,1.5]],x:[0,.3],z:[-1.2,1.2]}],p=o.userData.p;
+   prune(o,{env,skip:[p],slack:.3});prune(p,{env,slack:.3})}
+ prune(room,{skip:wet});prune(shop,{skip:[...cogs,fan.cr]});for(const c of cogs)prune(c,{env:[{o:c,z:[0,Math.PI*2]}]});
+ prune(lamp);prune(deskLantern);prune(pad);
+ prune(mouse,{env:[{o:mouse,x:[0,.12]}]});prune(mug,{env:[{o:mug,z:[-.2,.2]}]});
+ prune(kb,{env:[{o:kb,y:[Math.PI-.45,Math.PI+.45]}]});
+ const catHead=[{o:C.head,at:[[0,1.1,.2]],x:[-.6,.9],y:[-1.7,1.2],z:[-.4,.4]}],eyes=C.eyes.flatMap(e=>[e,e.userData.zz]);
+ prune(cat,{skip:[C.head,C.body,C.tail]});prune(C.body);prune(C.tail,{env:[{o:C.tail,y:[-.25,.25],z:[-.3,.3]}]});
+ prune(C.head,{env:catHead,skip:[...C.ears,...eyes]});
+ prune(cloud,{env:[{o:cloud,at:[[-1.6,3.05,-.9],[-.9,3.05,-.9]]}],skip:drops});
+ sun.shadow.updateMatrices(sun);batch();
+ // nothing reads the matrices of a hidden hat or scene, so leave them until it is shown
+ for(const g of[room,shop,cloud,...Object.values(hats)])g.updateMatrixWorld=function(force){if(this.visible)T.Object3D.prototype.updateMatrixWorld.call(this,force)};
+ Math.random=shared;
+}
+
+// ---- shadows are redrawn only when something that casts one has moved
+ren.shadowMap.autoUpdate=false;scene.autoUpdate=false;
+const shadows={force:true,moved:false,at:-99,every:0};
+function draw(exact){
+  scene.updateMatrixWorld();cam.updateMatrixWorld();
+  const moved=sync()||shadows.moved,t=now();shadows.moved=false;
+  if(exact||shadows.force||moved&&shadows.every<Infinity&&t-shadows.at>=shadows.every){
+    for(const b of batches)for(const p of b.parts)if(p.state&&p.shadow)p.last.set(p.mesh.matrixWorld.elements);
+    shadows.force=false;shadows.at=t;ren.shadowMap.needsUpdate=true;
+  }else if(moved)shadows.moved=true;
+  ren.render(scene,cam);
+}
+let place='shop';const parts=()=>{shadows.force=true;const f=place!=='room';room.visible=place==='room';shop.visible=place==='shop';lamp.visible=!f&&!!show.lamp;deskLantern.visible=f&&!!show.lamp;
   cat.visible=!!show.cat;mug.visible=!!show.coffee;desk.visible=!!show.table;floor.visible=!show.table;pad.visible=mouse.visible=!!show.mouse;kb.visible=!!show.kb;
   const Hd=buddies.mope.hands;Hd[0].visible=!!show.kb;Hd[1].visible=!!show.mouse;
   const hood=wearing==='hoodie',open=['shu','none','headset','hoodie'].includes(wearing),H=fan.hair;fan.cord.forEach(o=>o.visible=hood);
@@ -430,7 +728,7 @@ try{const o=JSON.parse(LS['buddy4-show']||'{}');for(const v in views)for(const k
 const paint=()=>$('show').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',!!show[b.dataset.k]));
 $('show').onclick=e=>{const b=e.target.closest('button');if(!b)return;show[b.dataset.k]^=1;paint();parts();fit();if(e.detail)b.blur();try{LS['buddy4-show']=JSON.stringify(views)}catch(e){}};
 const slant=$('slant'),turn=()=>{kb.rotation.y=Math.PI-slant.value*Math.PI/180;try{LS['buddy4-slant']=slant.value}catch(e){}};
-try{if(LS['buddy4-slant'])slant.value=LS['buddy4-slant']}catch(e){}slant.oninput=turn;slant.onchange=()=>slant.blur();turn();
+try{if(LS['buddy4-slant'])slant.value=LS['buddy4-slant']}catch(e){}slant.oninput=()=>{turn();shadows.force=true};slant.onchange=()=>slant.blur();turn();
 const setScene=pick('scene','shop',v=>{over=v==='over';place=v;document.body.classList.toggle('clean',v==='clean');show=views[v];paint();document.body.classList.toggle('over',over);if(demo)release();parts();desk.scale.x=over?.84:1;
   $('hint').textContent=over?'Hold WASD and move the mouse, like in a game.':matchMedia('(pointer: coarse)').matches?'Drag around to move the mouse, or tap Type for me.':'Move your mouse, click, and type anything.';fit()});
 function drawGame(){const c=$('game'),W=c.width=innerWidth,H=c.height=innerHeight,g=c.getContext('2d'),u=Math.max(26,W/34);
@@ -438,7 +736,7 @@ function drawGame(){const c=$('game'),W=c.width=innerWidth,H=c.height=innerHeigh
   [['#6f8fb0','#6f8fb0',.5,2.2,.33],['#5d8a6a','#4d6f63',.63,1.6,.5],['#7a9a4e','#7b5b45',.8,1.1,.72]].forEach(([top,side,b,a,f])=>{for(let x=0;x*u<W;x++){const y=Math.round((H*b)/u+Math.sin(x*f)*a+Math.sin(x*f*2.3+1)*a*.5)*u;
     g.fillStyle=side;g.fillRect(x*u,y,u+1,H);g.fillStyle=top;g.fillRect(x*u,y,u+1,u);g.fillStyle='rgba(0,0,0,.07)';for(let k=y;k<H;k+=u)if((x*7+(k/u|0)*3)%4===0)g.fillRect(x*u,k,u,u)}});
   g.strokeStyle='#fff';g.lineWidth=3;g.beginPath();g.moveTo(W/2-11,H/2);g.lineTo(W/2+11,H/2);g.moveTo(W/2,H/2-11);g.lineTo(W/2,H/2+11);g.stroke()}
-function fit(){stage.style.bottom=over?foot.offsetHeight+22+'px':'';const w=stage.clientWidth,h=stage.clientHeight;if(!w||!h)return;ren.setSize(w,h,false);if(over&&!STREAM)drawGame();cam.aspect=w/h;
+function fit(){stage.style.bottom=over?foot.offsetHeight+22+'px':'';const w=stage.clientWidth,h=stage.clientHeight;if(!w||!h)return;pace.dirty=true;ren.setSize(w,h,false);if(over&&!STREAM)drawGame();cam.aspect=w/h;
   const need=place==='shop'||place==='room'?9.4:2*Math.max(3,show.cat?3.7:0,show.lamp?3.8:0,show.coffee?4.4:0,show.table?5.3:0),d=Math.max(over?10:place==='clean'?11.6:13,need/2/(Math.tan(16*Math.PI/180)*cam.aspect));
   cam.position.set(0,d*.36+.6,d);cam.lookAt(0,over?.95:1.35,0);{const y=over?0:Math.min(foot.offsetHeight*.42,h*.07);cam.setViewOffset(w,h,0,y,w,h)}cam.updateProjectionMatrix()}
 const watch=new ResizeObserver(fit);watch.observe(stage);watch.observe(foot);
@@ -446,9 +744,50 @@ const watch=new ResizeObserver(fit);watch.observe(stage);watch.observe(foot);
 // ---- animation
 const s={hype:0,sad:0,sleep:0},look={x:0,y:0};let prev=now(),blink=2,hop=0;
 const ease=(a,b,k,dt)=>a+(b-a)*(1-Math.exp(-k*dt));
-function frame(){requestAnimationFrame(frame);tick()}
+function frame(){
+  requestAnimationFrame(frame);
+  if(STREAM){
+    const t=now();meter(t);
+    // A source faster than 60 Hz is held to 60. After a quiet spell everything is held to 30.
+    // The clock alone picks which frames to draw, so a given moment always gives the same picture.
+    const quiet=t-pace.woke>3,rate=quiet?30:60;
+    if(!pace.dirty&&(quiet||quality.gap<.0145)&&Math.floor(t*rate+.25)===Math.floor(prev*rate+.25))return;
+  }
+  pace.dirty=false;tick()}
+// ---- automatic quality (stream mode): when frames keep arriving late, draw less; come back slowly
+const quality={level:0,gap:1/60,last:-1,time:0,frames:0,slow:0,fast:0,need:15,raised:-999,pixels:Math.min(devicePixelRatio,2)};
+function setQuality(level){
+  const size=level>=1?512:1024;
+  if(sun.shadow.mapSize.x!==size){sun.shadow.mapSize.set(size,size);if(sun.shadow.map){sun.shadow.map.dispose();sun.shadow.map=null}}
+  shadows.every=level>=3?Infinity:level===2?.25:0;shadows.force=true;
+  const scale=level>=5?.5:level===4?.75:1;
+  if(ren.getPixelRatio()!==quality.pixels*scale){ren.setPixelRatio(quality.pixels*scale);fit()}
+  quality.level=level;pace.dirty=true;
+}
+function meter(t){
+  const gap=t-quality.last;quality.last=t;
+  // a long stop is a hidden or suspended page, not a slow one
+  if(gap<=0||gap>3){quality.time=quality.frames=0;return}
+  quality.gap+=(Math.min(gap,.1)-quality.gap)*.2;
+  quality.time+=gap;quality.frames++;
+  if(quality.time<1)return;
+  const mean=quality.time/quality.frames;quality.time=quality.frames=0;
+  if(mean>.045){quality.fast=0;
+    if(++quality.slow>=3&&quality.level<5){quality.slow=0;
+      // a step up that did not hold: wait twice as long before the next one
+      if(t-quality.raised<30)quality.need=Math.min(240,quality.need*2);
+      setQuality(quality.level+1)}
+  }else if(mean<.036){quality.slow=0;
+    if(quality.level&&++quality.fast>=quality.need){quality.fast=0;quality.raised=t;setQuality(quality.level-1)}
+  }else quality.slow=quality.fast=0;
+}
+buddy.quality=()=>({level:quality.level,need:quality.need});
+const LOOSE_FREE=['headset','hoodie','shu','aviator'],FELT=['happy','angry','surprised'];
 function tick(){
-  const t=now(),dt=Math.min(.05,t-prev);prev=t;const B=buddies[who],ct=calm.matches?0:t;
+  // real time: at a low frame rate he skips, he never slows down or falls behind
+  const t=now(),dt=Math.min(1,t-prev);prev=t;const B=buddies[who],ct=calm.matches?0:t;
+  // locked-cursor games only report movement, so the paw drifts home between flicks
+  if(STREAM&&t-inp.mt>.12){const k=.93**(dt/.033);inp.x*=k;inp.y*=k}
   inp.heat=Math.max(0,inp.heat-dt*.28);
   if(inp.click||hands.some(h=>h.k.userData.down)||spoken()>.08||voice.laugh)inp.last=t;const idle=t-inp.last;
   const chosen=character.chooseMood({manual:mood,asleep:!!sleepAfter&&idle>sleepAfter,voice:voice.on,
@@ -456,14 +795,14 @@ function tick(){
   selectedMood=chosen;
   s.hype=ease(s.hype,m==='hype'?level:0,5,dt);
   s.sad=ease(s.sad,m==='sad'?level:0,4,dt);s.sleep=ease(s.sleep,m==='sleep'?1:0,2.5,dt);
-  for(const k of ['happy','angry','surprised'])expression[k]=settle(expression[k],m===k?level:0,dt);
+  for(const k of FELT)expression[k]=settle(expression[k],m===k?level:0,dt);
   expression.hype=settle(expression.hype,voice.on&&voice.enabled&&voice.mood==='hype'&&m==='hype'?level:0,dt);
   // a steady little lift of head and glasses while his mouth is in use, held between words so he never bobs
   expression.lift=settle(expression.lift,poseFit.hold>0?1:0,dt,9);
-  expression.brows=settle(expression.brows,(voice.on||['happy','angry','surprised'].includes(mood))&&m!=='neutral'&&m!=='sleep'?level:0,dt);
+  expression.brows=settle(expression.brows,(voice.on||FELT.includes(mood))&&m!=='neutral'&&m!=='sleep'?level:0,dt);
   const typing=t-inp.kt<.9&&t-inp.mt>.45,mousing=t-inp.mt<1.4;
   // keys
-  allKeys.forEach(k=>{const u=k.userData;u.p=ease(u.p,u.down,u.down?45:14,dt);k.position.y=u.y-u.p*.085;k.material.color.copy(u.base).lerp(HOT,u.p*.8);u.top.color.copy(u.tb).lerp(HOT,u.p)});
+  for(const k of allKeys){const u=k.userData;u.p=ease(u.p,u.down,u.down?45:14,dt);k.position.y=u.y-u.p*.085;k.material.color.copy(u.base).lerp(HOT,u.p*.8);u.top.color.copy(u.tb).lerp(HOT,u.p)}
   // mouse
   mouse.position.x=ease(mouse.position.x,-1.7+inp.x*.5,16,dt);mouse.position.z=ease(mouse.position.z,1.56+inp.y*.36,16,dt);
   mouse.rotation.x=ease(mouse.rotation.x,inp.click*.1,30,dt);
@@ -485,7 +824,7 @@ function tick(){
   const lx=(typing?.18:mousing||idle<6?inp.x*.55:0)+look0*.3,ly=(typing?.1:mousing||idle<6?inp.y*.26:0)+look0*.05;
   look.x=ease(look.x,lx*(1-s.sleep),7,dt);look.y=ease(look.y,ly*.8-.17+s.sad*.09+nod*.34,7,dt);
   B.h.rotation.set(look.y,look.x,-look.x*.12+.05+s.sleep*.1+(calm.matches?0:Math.sin(ct*9)*.05*s.hype+Math.sin(oops*20)*oops*.09));
-  {const o=hats[wearing];if(o){const loose=['headset','hoodie','shu','aviator'].includes(wearing)?0:1; // loose hats slip when he fumbles
+  {const o=hats[wearing];if(o){const loose=LOOSE_FREE.includes(wearing)?0:1; // loose hats slip when he fumbles
     o.rotation.x=ease(o.rotation.x,loose*(-.13+oops*.3+s.sleep*.1),12,dt);o.rotation.z=ease(o.rotation.z,loose*(.05+Math.sin(oops*14)*oops*.12+s.sad*.05),12,dt);
     o.position.y=ease(o.position.y,loose*s.hype*.12*(calm.matches?0:Math.abs(Math.sin(t*7+.6))),20,dt);
     const p=o.userData.tip;if(p){p.rotation.z=ease(p.rotation.z,-s.sad*.1-s.sleep*.06-look.x*.12+s.hype*.12+Math.sin(ct*1.4)*.025,6,dt)}}}
@@ -508,7 +847,7 @@ function tick(){
   cloud.visible=s.sad>.03;cloud.scale.setScalar(Math.max(.001,s.sad));cloud.position.set(B.g.position.x-1.25+Math.sin(ct)*.08,3.05,-.9);
   drops.forEach(d=>{const f=(ct*1.2+d.userData.o)%1;d.position.set(d.userData.x,-.35-f*1.1,0)});
   zs.forEach((z,i)=>{const f=(ct*.28+i/3)%1;z.visible=s.sleep>.5;z.position.set(1.35+f*.7+Math.sin(f*7)*.1,1.9+f*1.3,-.6);z.scale.setScalar(.18+f*.32);z.material.opacity=Math.min(1,f*5,(1-f)*3)});
-  if(!over)wet.forEach(w=>{w.position.y=1.05-2.1*((ct*.7+w.userData.o)%1)});
+  if(!over){wet.forEach(w=>{w.position.y=1.05-2.1*((ct*.7+w.userData.o)%1)})}
   // face
   blink-=dt;if(blink<-.13)blink=2+Math.random()*3.5;const shut=Math.max(blinks&&blink<0?1:0,s.sleep>.6?1:0);
   B.eyes.forEach((e,i)=>{const l=e.userData.lid,o=shut?.12:1-s.sad*.2;e.scale.y=ease(e.scale.y,l?(shut?.3:1):o,30,dt);
@@ -533,7 +872,7 @@ function mouthShape(dt,face){
   // opening is prompt, so m, b and p close; width and vowel shape follow more slowly, so vowels flow
   voice.mouth=settle(voice.mouth,raw,dt,50);
   voice.wide=settle(voice.wide,raw,dt,13);
-  voice.shape=voice.shape.map((n,i)=>settle(n,voice.v[i],dt,14));
+  for(let i=0;i<5;i++)voice.shape[i]=settle(voice.shape[i],voice.v[i],dt,14);
   voice.said=raw>.08?.6:Math.max(0,voice.said-dt);
   voice.speak=settle(voice.speak,voice.said>0?1:0,dt,10);
   // how far each mood has taken the mouth, eased again so a steep gain cannot make it jump
@@ -570,12 +909,13 @@ function mouthShape(dt,face){
 }
 const smooth=(a,b,n)=>{const k=Math.max(0,Math.min(1,(n-a)/(b-a)));return k*k*(3-2*k)};
 // Writes the mouth's triangles and returns how far its ink reaches above and below the anchor.
+const xs=new Float64Array(MN+1),top=new Float64Array(MN+1),low=new Float64Array(MN+1);
 function drawMouth(m){
   const b=m.a+m.h,corner=m.c+b/2,open=Math.min(1,m.h/.05),round=1-.55*m.square,qTop=(.5+.4*open*Math.max(0,Math.min(1,m.a/.03)))*round,qLow=(.5+.08*open)*round;
   // teeth and tongue grow out from under the lips, and only once there is room to read them
   // (the big mood grins, taller than any talking mouth, get more of both)
   const big=Math.max(0,m.h-.155),teeth=m.teeth*smooth(.035,.072,m.h)*(.062+.5*big),tongue=Math.min(m.h*.65,m.tongue*smooth(.05,.11,m.h)*(.075+1.1*big));
-  const xs=[],top=[],low=[];let high=-9,deep=9;
+  let high=-9,deep=9;
   for(let i=0;i<=MN;i++){const u=-Math.cos(Math.PI*i/MN),s=Math.max(0,1-u*u);
     xs[i]=m.w*u;top[i]=corner-m.a*s**qTop;low[i]=corner-b*s**qLow;high=Math.max(high,top[i]);deep=Math.min(deep,low[i])}
   const fill=(mesh,from,to)=>{const p=mesh.geometry.attributes.position;for(let i=0;i<=MN;i++){p.setXYZ(i*2,xs[i],from(i),mesh.userData.z||0);p.setXYZ(i*2+1,xs[i],to(i),mesh.userData.z||0)}changed(mesh)};
@@ -653,15 +993,18 @@ function projectedGeometry(root,left=-Infinity,right=Infinity,force=false,front=
       const g=o.geometry,p=g.attributes.position,n=g.attributes.normal,ink=o.material.userData.outline||0;
       let cached=V.projections.get(o);
       if(!cached){const indices=g.index?.array||Uint32Array.from({length:p.count},(_,i)=>i),frontIndices=[];
-        for(let i=0;i<indices.length;i+=3)if(Math.max(p.getZ(indices[i]),p.getZ(indices[i+1]),p.getZ(indices[i+2]))>=0)frontIndices.push(indices[i],indices[i+1],indices[i+2]);
-        cached={points:new Float64Array(p.count*2),matrix:new Float64Array(16).fill(NaN),indices,front:Uint32Array.from(frontIndices)};V.projections.set(o,cached);
+        // `front` is only asked of the collar: its front, and no further round than the mouth can ever be
+        for(let i=0;i<indices.length;i+=3){const a=indices[i],b=indices[i+1],c=indices[i+2];
+          if(Math.max(p.getZ(a),p.getZ(b),p.getZ(c))>=0&&Math.max(p.getX(a),p.getX(b),p.getX(c))>=-1.3&&Math.min(p.getX(a),p.getX(b),p.getX(c))<=1.3)frontIndices.push(a,b,c)}
+        const used=front?[...new Set(frontIndices)]:[...Array(p.count).keys()];
+        cached={points:new Float64Array(p.count*2),matrix:new Float64Array(16).fill(NaN),indices,front:Uint32Array.from(frontIndices),used:Uint32Array.from(used)};V.projections.set(o,cached);
       }
       const m=V.meshClip.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse).multiply(o.matrixWorld).elements,points=cached.points;
       let changed=cached.version!==p.version;for(let i=0;i<16;i++)if(cached.matrix[i]!==m[i]){changed=true;break}
       if(changed){
         cached.version=p.version;
         let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;
-        for(let i=0;i<p.count;i++){
+        for(const i of cached.used){
           const x=p.getX(i)+(ink?n.getX(i)*ink:0),y=p.getY(i)+(ink?n.getY(i)*ink:0),z=p.getZ(i)+(ink?n.getZ(i)*ink:0);
           const w=m[3]*x+m[7]*y+m[11]*z+m[15],px=(m[0]*x+m[4]*y+m[8]*z+m[12])/w,py=(m[1]*x+m[5]*y+m[9]*z+m[13])/w;
           points[i*2]=px;points[i*2+1]=py;minX=Math.min(minX,px);maxX=Math.max(maxX,px);minY=Math.min(minY,py);maxY=Math.max(maxY,py);
@@ -726,21 +1069,25 @@ function placeVoiceMouth(B,shape,dt){
   f.hold=used?HOLD:Math.max(0,f.hold-dt);
   pose(f);
   // after the mouth was last used the talking pose is held, not released, until HOLD has passed
+  let band=null;
   if(used||!f.hold){
     const height=used?extent.top-extent.bottom:0;
     f.env=easeEnv(f.env,height,dt);
     // How far the pitch and lift move the mouth clear of the collar is known, so the shortage is judged as
     // if there were no correction: the target then does not chase its own effect.
     const tilt=Math.max(0,rot+.16)*1.1;
-    let short=0,tight=false;
-    if(used){const band=measureMouthBand(B,extent,true),space=band.ceiling-band.floor;tight=space<1.6*READABLE;if(space<READABLE)f.env=Math.max(f.env,height);short=Math.max(0,f.env-space+f.lift+f.pitch*tilt)}
+    let short=0,tight=false;const pitched=f.pitch,lifted=f.lift;
+    if(used){band=measureMouthBand(B,extent,true);const space=band.ceiling-band.floor;tight=space<1.6*READABLE;if(space<READABLE)f.env=Math.max(f.env,height);short=Math.max(0,f.env-space+f.lift+f.pitch*tilt)}
     // pitch engages in proportion to the shortage, so it never steps; lift adds the rest
     const pitch=Math.min(1,short*12),want={pitch,lift:Math.max(0,Math.min(.2,short-pitch*tilt))};
     f.pitch=chase(f.pitch,want.pitch,dt,tight?6:2,tight?14:6.67);f.lift=chase(f.lift,want.lift,dt,tight?1.7:.6,tight?14:6.67);
     pose(f);
+    // the pose did not move, so the first measurement still holds
+    if(f.pitch!==pitched||f.lift!==lifted)band=null;
   }
   if(!V.mouth.visible)return;
-  const band=measureMouthBand(B,extent,used),space=band.ceiling-band.floor;
+  if(!band)band=measureMouthBand(B,extent,used);
+  const space=band.ceiling-band.floor;
   // hidden until there is room for a readable mouth; a resting one is left to the collar, like the smile
   if(used&&space<READABLE){V.mouth.visible=false;return}
   // short of room, it opens less, keeping its width and ink; only past that does the drawing shrink
@@ -754,17 +1101,17 @@ function placeVoiceMouth(B,shape,dt){
 }
 // ---- desktop app bridge. Protocol: docs/SPEC.md
 const blocks=allKeys; // index = block id, in the order the put() calls create them
-buddy.move=(dx,dy)=>{inp.x=Math.max(-1,Math.min(1,inp.x+dx*.0022*sens));inp.y=Math.max(-1,Math.min(1,inp.y+dy*.0022*sens));inp.mt=inp.last=now()};
-buddy.block=(id,d)=>{const k=blocks[id];if(!k)return;const u=k.userData;if(d){inp.heat=Math.min(1.25,inp.heat+.075);hit(k);u.down=1;inp.kt=inp.last=now();if(u.col>6.9)inp.rt=now()}else u.down=0};
+buddy.move=(dx,dy)=>{wake();inp.x=Math.max(-1,Math.min(1,inp.x+dx*.0022*sens));inp.y=Math.max(-1,Math.min(1,inp.y+dy*.0022*sens));inp.mt=inp.last=now()};
+buddy.block=(id,d)=>{const k=blocks[id];if(!k)return;wake();const u=k.userData;if(d){inp.heat=Math.min(1.25,inp.heat+.075);hit(k);u.down=1;inp.kt=inp.last=now();if(u.col>6.9)inp.rt=now()}else u.down=0};
 let tracking=false,ambient='rest',sleepAfter=STREAM?0:9,sens=1;
 // with tracking off, 'pretend' types and flicks on its own; any tracking switch stops it
 function applyAmbient(){setDemo(!tracking&&ambient==='pretend')}
-buddy.apply=c=>{if(c.voiceMouth>0)mouthSize=c.voiceMouth;if(c.colors!==undefined)palette=c.colors||{};if(c.wear)setWear(c.wear);if(c.mood)setMood(c.mood);if(c.scene)setScene(c.scene);
+buddy.apply=c=>{wake();if(c.voiceMouth>0)mouthSize=c.voiceMouth;if(c.colors!==undefined)palette=c.colors||{};if(c.wear)setWear(c.wear);if(c.mood)setMood(c.mood);if(c.scene)setScene(c.scene);
   if(c.voiceMood!==undefined)voice.enabled=!!c.voiceMood;
   if(c.sleepAfter!==undefined)sleepAfter=c.sleepAfter;if(c.sensitivity!==undefined)sens=c.sensitivity;if(c.ambient)ambient=c.ambient;applyAmbient();
-  if(c.show){Object.assign(show,c.show);paint();parts();fit()}if(c.slant!==undefined){slant.value=c.slant;turn()}dye()};
+  if(c.show){Object.assign(show,c.show);paint();parts();fit()}if(c.slant!==undefined){slant.value=c.slant;turn()}dye();shadows.force=true};
 buddy.release=release;
-buddy.render=()=>ren.render(scene,cam);
+buddy.render=()=>draw();
 buddy.mouthCheck=()=>{
   scene.updateMatrixWorld(true);cam.updateMatrixWorld(true);
   const visible=V.root.visible&&V.mouth.visible&&V.engaged;
@@ -781,7 +1128,7 @@ buddy.mouthCheck=()=>{
 };
 // Local rendering tools use the same scene and camera as OBS, without a second character model.
 buddy.picture=()=>{
-  ren.render(scene,cam);scene.updateMatrixWorld(true);
+  draw(true);scene.updateMatrixWorld(true);
   const project=box=>{const points=[];for(const x of [box.min.x,box.max.x])for(const y of [box.min.y,box.max.y])for(const z of [box.min.z,box.max.z]){
     const p=new T.Vector3(x,y,z).project(cam);points.push([(p.x+1)*ren.domElement.width/2,(1-p.y)*ren.domElement.height/2]);}
     return {x:Math.min(...points.map(p=>p[0])),y:Math.min(...points.map(p=>p[1])),
@@ -796,7 +1143,7 @@ buddy.picture=()=>{
     const p=o.geometry.attributes.position,a=o.geometry.index;
     for(let i=0;i<a.count;i+=6){const box=new T.Box3();for(let j=i;j<Math.min(i+6,a.count);j++)box.expandByPoint(new T.Vector3().fromBufferAttribute(p,a.getX(j)).applyMatrix4(o.matrixWorld));frame.push(project(box))}
   }});
-  const collar=bounds(fan.M.children[1]),hood=wearing==='hoodie'?bounds(hats.hoodie):null;
+  const collar=bounds(V.collar),hood=wearing==='hoodie'?bounds(hats.hoodie):null;
   const features={mouth:V.root.visible&&V.mouth.visible&&V.engaged?bounds(V.mouth):null,brows:V.brows.filter(b=>V.root.visible&&b.visible).map(bounds)};
   const overlaps=(a,b)=>a.x<b.right&&a.right>b.x&&a.y<b.bottom&&a.bottom>b.y;
   const checks=[];for(const [name,list] of [['mouth',[features.mouth].filter(Boolean)],['brows',features.brows]])for(const rect of list){
@@ -820,8 +1167,6 @@ buddy.message=m=>{
   else if(m.t==='state'){if(m.voice===false)buddy.hush();const next=!!(m.kb||m.mouse);if(next!==tracking){tracking=next;applyAmbient()}}
 };
 if(STREAM){setScene('over');
-  // locked-cursor games only report movement, so the paw drifts home between flicks
-  setInterval(()=>{if(now()-inp.mt>.12){inp.x*=.93;inp.y*=.93}},33);
   let wait=500;const join=()=>{const ws=new WebSocket(`ws://${location.host}/ws?token=${encodeURIComponent(query.get('token')||'')}`);
     ws.onopen=()=>wait=500;ws.onclose=()=>{release();buddy.hush();setTimeout(join,wait);wait=Math.min(5000,wait*2)};
     ws.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch(_){return}

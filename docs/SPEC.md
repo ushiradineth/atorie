@@ -16,6 +16,19 @@
 - Input code lives in its own program so that turning tracking off removes it from the machine's running processes.
 - An exported HTML file works in OBS with no Mope program running at all.
 
+## Drawing cost (overlay)
+
+- Messages only change state. Drawing happens once per animation frame.
+- In `?stream` mode the overlay draws at most 60 times a second, and 30 after 3 s without a message or a click.
+  Motion follows real time at any frame rate: a slow page skips frames and never slows down.
+- Automatic quality, `?stream` only: when animation frames arrive more than 45 ms apart on average for 3 s, it
+  steps down one level, and after a longer run under 36 ms it steps back up. Levels: 0 as designed, 1 shadow
+  map 512, 2 shadows redrawn at most 4 times a second, 3 shadows frozen until the next config, 4 and 5 picture
+  resolution 75% and 50%. `buddy.quality()` reports the level.
+- The meshes built in `overlay/index.html` are what gets posed, coloured and measured, but not what gets drawn.
+  At load, triangles that no pose can show are dropped, and the rest are drawn in batches that keep three.js's
+  draw order. A new mesh that moves further than the poses listed in the `prune` calls needs its range added.
+
 ## Protocol (app -> overlay, one JSON object per text frame)
 
 | Message | Meaning |
