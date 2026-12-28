@@ -10,11 +10,6 @@ pub(super) struct Params {
     pub p_min: [f32; 5],
     /// Consecutive windows basic hype needs.
     pub basic_run: u8,
-    /// Model mode: seconds to stay neutral after a mood ends before a new one may start.
-    /// Surprised may still interrupt. Zero is off.
-    pub neutral_gap: f32,
-    /// Model mode: minimum seconds a mood is held, if larger than the user's `voiceHold`. Zero is off.
-    pub hold_floor: f32,
 }
 impl Default for Params {
     fn default() -> Self {
@@ -22,8 +17,6 @@ impl Default for Params {
             floor: FLOORS,
             p_min: [0.04, 0.1, 0.03, 0., 0.04],
             basic_run: 3,
-            neutral_gap: 0.,
-            hold_floor: 0.,
         }
     }
 }
@@ -49,8 +42,6 @@ pub(super) struct Rules {
     basic: u8,
     laugh_until: Option<u64>,
     surprise_armed: bool,
-    /// Audio time at which the last mood ended, for the neutral gap.
-    left: Option<u64>,
 }
 impl Default for Rules {
     fn default() -> Self {
@@ -65,7 +56,6 @@ impl Default for Rules {
             basic: 0,
             laugh_until: None,
             surprise_armed: true,
-            left: None,
         }
     }
 }
@@ -150,13 +140,8 @@ impl Rules {
             let expired_surprise =
                 current == Mood::Surprised && at.saturating_sub(self.entered) >= 24000;
             let enabled = allowed(current, tune);
-            let hold = if mode == Mode::Model {
-                tune.hold.max(params.hold_floor)
-            } else {
-                tune.hold
-            };
             let held = current != Mood::Neutral
-                && at.saturating_sub(self.entered) < (hold * 16000.) as u64;
+                && at.saturating_sub(self.entered) < (tune.hold * 16000.) as u64;
             let candidate = choose(z, &pr, mode, tune, ready, params);
             let interrupt = candidate == Mood::Surprised;
             let leave = !passes(current, z, arousal, s, 0.5, mode, &pr, params);
@@ -164,15 +149,7 @@ impl Rules {
                 && candidate != current
                 && margin(candidate, z, arousal, s, mode)
                     > margin(current, z, arousal, s, mode) + 0.4;
-            // Model mode: a new mood may not start until the neutral gap has passed.
-            let resting = mode == Mode::Model
-                && current == Mood::Neutral
-                && candidate != Mood::Neutral
-                && !interrupt
-                && self
-                    .left
-                    .is_some_and(|t| at.saturating_sub(t) < (params.neutral_gap * 16000.) as u64);
-            let next = if expired_surprise || !enabled || resting {
+            let next = if expired_surprise || !enabled {
                 Mood::Neutral
             } else if current == Mood::Neutral || interrupt || (!held && rival) {
                 candidate
@@ -188,9 +165,6 @@ impl Rules {
                 }
                 self.output.mood = next;
             }
-        }
-        if previous_mood != Mood::Neutral && self.output.mood == Mood::Neutral {
-            self.left = Some(at);
         }
         let periodic = at >= self.next_level;
         if periodic {

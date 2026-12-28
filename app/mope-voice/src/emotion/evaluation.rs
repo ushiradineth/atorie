@@ -17,13 +17,17 @@ use std::{
 /// Speakers used to choose thresholds. Reported numbers come from the other speakers.
 const ARCTIC_TUNE: [&str; 3] = ["awb", "bdl", "clb"];
 const ARCTIC_REPORT: [&str; 4] = ["jmk", "ksp", "rms", "slt"];
-/// Reading length per speaker, in seconds of source audio.
+/// Reading length per speaker, in seconds of source audio. Each report speaker has only about
+/// 74 to 82 s of unique speech; the reading loops it to 180 s, so later mood episodes largely
+/// repeat earlier audio and the three minutes are not independent samples.
 const READING_SECONDS: usize = 180;
-/// Paced gate for neutral reading (voice.md section 8): the mean over the report speakers must be
-/// at most 2.0 a minute, and no speaker above 2.67 (eight changes in three minutes). Three minutes
-/// per speaker resolves only .33 a minute, so a hard 2.0 per speaker measures jitter.
-const MOOD_CHANGES_MAX_MEAN: f64 = 2.0;
-const MOOD_CHANGES_MAX_SPEAKER: f64 = 2.67;
+/// Paced regression guard for neutral reading (voice.md section 8). RELAXED from the original
+/// target of 2 changes a minute: the owner decided to keep the current rules and this gate.
+/// Measured means over the four report speakers, live real time: 2.17 (fails 2.0), 1.83, 1.92.
+/// The mean must be at most 2.5 and no speaker above 3. Three minutes per speaker resolves .33 a
+/// minute, and the audio repeats, so a per-speaker gate near 2 measures jitter, not calm.
+const MOOD_CHANGES_MAX_MEAN: f64 = 2.5;
+const MOOD_CHANGES_MAX_SPEAKER: f64 = 3.0;
 /// Normal inference cost, and the cost of a PC twice as slow again (plan section 3).
 const NORMAL_COST: Duration = Duration::from_millis(200);
 const SLOW_COST: Duration = Duration::from_millis(500);
@@ -87,12 +91,18 @@ impl Stream {
     }
 }
 /// Streams audio through production logic on the simulated schedule. `model` None is basic mode.
-fn replay(audio: &[f32], model: Option<&Path>, params: Params, cost: Duration) -> Stream {
+fn replay(
+    audio: &[f32],
+    model: Option<&Path>,
+    params: Params,
+    tune: &Tune,
+    cost: Duration,
+) -> Stream {
     let (e, fault) = Emotion::new(model);
     assert_eq!(fault, None);
     let mut e = e.simulated(cost);
     e.params = params;
-    e.tune(&Tune::default());
+    e.tune(tune);
     let mut last = Mood::Neutral;
     let mut out = Stream::default();
     for b in blocks(audio) {
@@ -426,12 +436,17 @@ fn corpus() {
 }
 
 /// Settings for the report: the shipped rules and the rules they replaced, plus each change alone.
-fn variants() -> Vec<(String, Params)> {
+fn variants() -> Vec<(String, Params, Tune)> {
     let shipped = Params::default();
+    let standard = Tune::default();
     let original_floor = [1., 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5];
     vec![
         // Shipped rules: basic hype needs three windows (Params::default).
-        ("shipped (basic three windows)".to_string(), shipped),
+        (
+            "shipped (basic three windows)".to_string(),
+            shipped,
+            standard.clone(),
+        ),
         // The two-window basic setting, as documented in voice.md section 5.
         (
             "basic two windows".into(),
@@ -439,28 +454,15 @@ fn variants() -> Vec<(String, Params)> {
                 basic_run: 2,
                 ..shipped
             },
+            standard.clone(),
         ),
-        // Model-mode candidates for the 2-a-minute gate. Basic is unaffected by these two.
+        // A longer mood hold, set as the user's Hold value. Applies to model and basic replays.
         (
-            "model: neutral gap 5 s".into(),
-            Params {
-                neutral_gap: 5.,
-                ..shipped
-            },
-        ),
-        (
-            "model: hold 6 s".into(),
-            Params {
-                hold_floor: 6.,
-                ..shipped
-            },
-        ),
-        (
-            "model: neutral gap 5 s + hold 6 s".into(),
-            Params {
-                neutral_gap: 5.,
-                hold_floor: 6.,
-                ..shipped
+            "hold 6 s (Tune.hold)".into(),
+            shipped,
+            Tune {
+                hold: 6.,
+                ..standard.clone()
             },
         ),
         (
@@ -469,6 +471,7 @@ fn variants() -> Vec<(String, Params)> {
                 floor: original_floor,
                 ..shipped
             },
+            standard.clone(),
         ),
         (
             "sd floors only".into(),
@@ -476,6 +479,7 @@ fn variants() -> Vec<(String, Params)> {
                 p_min: [0.; 5],
                 ..shipped
             },
+            standard.clone(),
         ),
         (
             "original rules".into(),
@@ -483,8 +487,8 @@ fn variants() -> Vec<(String, Params)> {
                 floor: original_floor,
                 p_min: [0.; 5],
                 basic_run: 1,
-                ..shipped
             },
+            standard,
         ),
     ]
 }
@@ -526,11 +530,16 @@ fn grid_experiment() {
             eprintln!("{title} tune p{}: {emo} {}", names[k], quantiles(hit));
         }
     }
-    for (name, params) in variants() {
+    // MOPE_VOICE_VARIANT=<text> runs only the variants whose name contains the text.
+    let only = std::env::var("MOPE_VOICE_VARIANT").ok();
+    for (name, params, tune) in variants() {
+        if only.as_deref().is_some_and(|f| !name.contains(f)) {
+            continue;
+        }
         for cost in [NORMAL_COST, SLOW_COST] {
             eprintln!(
                 "{}",
-                evaluate(&name, &params, cost, &sets, &root, path.as_path())
+                evaluate(&name, &params, &tune, cost, &sets, &root, path.as_path())
             );
         }
     }
@@ -550,11 +559,13 @@ fn class_index(name: &str) -> usize {
 fn evaluate(
     name: &str,
     params: &Params,
+    replay_tune: &Tune,
     cost: Duration,
     sets: &[Vec<Clip>; 2],
     root: &Path,
     model: &Path,
 ) -> String {
+    // Clip scores use the default Tune: they do not run hold or the streaming guards.
     let tune = Tune::default();
     let acted: Vec<&Clip> = sets[0].iter().collect();
     let conv: Vec<&Clip> = sets[1].iter().collect();
@@ -571,8 +582,8 @@ fn evaluate(
                     let audio = reading(root, spk, READING_SECONDS);
                     (
                         *spk,
-                        replay(&audio, Some(model), *params, cost),
-                        replay(&audio, None, *params, cost),
+                        replay(&audio, Some(model), *params, replay_tune, cost),
+                        replay(&audio, None, *params, replay_tune, cost),
                     )
                 })
             })
@@ -710,9 +721,9 @@ fn neutral_reading_and_cpu_paced() {
         eprintln!(
             "paced reading mode={mode:?}: cpu_share_per_instance={share:.4} wall_seconds={elapsed:.1}"
         );
-        // Gate: mean over the report speakers, plus a per-speaker ceiling. A hard 2.0 per speaker
-        // measures jitter: three minutes resolves only .33 a minute, so one change either way moves a
-        // speaker across 2.0. The owner's 2-a-minute target is the mean; no speaker may be far above it.
+        // Regression guard, relaxed from the original target of 2 a minute (see MOOD_CHANGES_MAX_MEAN):
+        // mean over the report speakers, plus a per-speaker ceiling. Three minutes per speaker resolves
+        // only .33 a minute and the audio repeats, so a tighter per-speaker gate measures jitter.
         let mean = results
             .iter()
             .map(|(_, p)| p.stream.per_minute())

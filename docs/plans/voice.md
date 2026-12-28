@@ -321,12 +321,17 @@ Two-window guards are unchanged for angry and sad. A two-window guard for happy 
 - **Basic hype needs three windows in a row (added).** A single window above the threshold does not enter hype. Leaving is still one window. Two windows gave 2.7 changes a minute on one report speaker at normal cost; three gave .7 there and .7 on the tune speakers (section 8).
   On neutral reading, report speakers, normal cost, basic changes average 2.6 a minute with one window, 1.0 with two and
   .3 with three. Clip-level scores are unchanged, since they do not use streaming guards.
-- **Model-mode changes tried for the 2-a-minute gate, not shipped (section 8).** Simulated 200 ms, tune speakers, mean
-  changes a minute: shipped 1.67; a 5 s neutral gap before a new mood 1.67 (no effect: in these streams the changes are
-  direct mood-to-mood switches, not neutral-and-back); a 6 s minimum hold 1.56 (report mean 1.83); both 1.56. Acted
-  balanced is unchanged by all of these, because clip scores do not use the streaming rules. The shipped rules already
-  meet the tune criterion of 1.7, so the simplest option ships. The 6 s hold is the option with more margin if the owner
-  wants it; it would change the mood hold default, which the user can also set via `voiceHold`.
+- **Model-mode changes tried for the 2-a-minute target, not shipped (section 8).** Simulated 200 ms, tune speakers, mean
+  changes a minute: shipped 1.67; a 6 s hold, set as `Tune.hold`, 1.56 (report mean 1.83, and the hold also applies to
+  basic). Acted balanced is unchanged by hold, because clip scores do not use the streaming rules. The shipped rules
+  already meet the tune criterion of 1.7, so the simplest option ships. The 6 s hold is available if the owner wants
+  more margin; the user can also raise Hold in the panel.
+- **A neutral gap was tried and removed.** A 5 s neutral gap before a new mood did not change any speaker's count, so it
+  was dropped. The transition log of the shipped rules at 200 ms, all seven ARCTIC speakers, explains why: nearly all
+  changes are neutral to happy and back to neutral, and episodes are 70 to 110 s apart, far longer than 5 s. The only
+  direct switches are one hype to happy each on clb, jmk and rms. Every speaker leaves neutral 11 to 16 s after a cold
+  start, soon after the 5-window baseline becomes usable. Most later episodes recur about one source loop later: each
+  report speaker has only 74 to 82 s of unique speech (jmk 82, ksp 81, rms 76, slt 74), looped to 180 s.
 
 ### What these rules score
 One decision per clip, unseen speakers, running averages, mean of 10 random clip orders. Fear and disgust clips were left out.
@@ -564,7 +569,7 @@ No person needed. `cargo test` uses small committed clips; the larger sets run f
 | `level`, hand-worked | the examples below, to two decimals | unit test `level_examples` passes |
 | Socket closes during a mood, an open mouth and a laugh | overlay returns to the voice-off picture without a `hush`; keys released | not measured |
 | Snapshot on connect | exactly the frames and order in section 6, for both roles, voice on and off | not measured |
-| Mood changes on neutral reading, live, real time, 3 minutes per report speaker | **Gate:** mean over the four report speakers <= 2.0 a minute, and no speaker above 2.67 (eight changes in three minutes). A hard 2.0 per speaker measures jitter: three minutes resolves only .33 a minute, so one change either way moves a speaker across 2.0 | **Model, two runs:** run 1, mean 2.17 (jmk 2.33, ksp 1.67, rms 2.00, slt 2.67), fails; run 2, mean 1.83 (jmk 1.67, ksp 1.67, rms 2.00, slt 2.00), passes. **Basic:** 0 to .67 per speaker, mean .33 in both runs. Simulated 200 ms, report speakers: model max 2.33; tune mean 1.67 (passes the tune criterion of 1.7) |
+| Mood changes on neutral reading, live, real time, 3 minutes per report speaker. **Original target: 2 a minute.** Gate: **relaxed** to a regression guard, mean over the four report speakers <= 2.5 a minute and no speaker above 3. Owner decision: keep the current rules, about 2 a minute on calm reading; a streamer who wants him calmer raises Hold in the panel | **Measured model means: 2.17 (fails the original target; my run 1), 1.83 (my run 2), 1.92 (manager's run). Model per speaker, run 2: jmk 1.67, ksp 1.67, rms 2.00, slt 2.00.** Basic: 0 to .67 per speaker, mean .33. Simulated 200 ms, report speakers: model max 2.33; tune mean 1.67. **Caveat:** each report speaker has only 74 to 82 s of unique speech, looped to 180 s, so later episodes repeat earlier audio and the three minutes are not independent. Three minutes resolves .33 a minute, so a per-speaker gate near 2 measures jitter, not calm |
 | Any mood after silence | neutral within 12 s | 10.0 s in both modes, after real speech |
 | Emotion thread, live, real time | <= 20% of one core, per instance | **19.0% model, 0.5% basic**, measured with four instances in real time, M2 Pro, release. Model runs took 250 to 300 ms of wall time, one run per 1 to 1.5 s. Windows CPU cost still unverified |
 | Live path with a slow model: no drops, no gaps, bounded lag, budget | 0 dropped, 0 gaps, lag < 1 s, <= 20% | Committed test `live_pace_with_a_slow_model_drops_nothing_and_keeps_the_budget` (250 ms classifier, 6 s paced): passes. Paced reading worst lag .3 s; blocks are queued on the worker thread, so the lag is the analysis time in the single-thread test |

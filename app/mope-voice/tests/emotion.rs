@@ -63,7 +63,8 @@ fn cold_start_profile_hype_silence_and_gap_reset() {
         hold: 20.,
         ..Tune::default()
     });
-    for start in (48000..208128).step_by(256) {
+    // Contiguous with the speech above, so this is silence, not a source gap; it runs past 10 s.
+    for start in (96000..272128).step_by(256) {
         output = e.process(
             &Block {
                 start,
