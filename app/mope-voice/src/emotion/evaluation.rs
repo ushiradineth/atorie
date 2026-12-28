@@ -1,5 +1,6 @@
-//! Opt-in local corpus measurements. No recordings, labels, features or model text
-//! are written. Only aggregate derived measurements are printed.
+//! Opt-in local corpus measurements. No audio, labels, transcripts or model text
+//! are written. Optional temporary caches contain only numeric features/probabilities.
+//! Only aggregate measurements are printed.
 //!
 //! Clip-level scores come from recorded classifier answers. Streaming numbers come from
 //! `Emotion::process` itself, with the real model, on the audio-time schedule at a fixed
@@ -14,6 +15,44 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Optional derived-number cache for simulated experiments only. Paced measurements disable it.
+pub(super) fn cached_numbers<T: serde::Serialize + serde::de::DeserializeOwned>(
+    prefix: &str,
+    samples: &[f32],
+    infer: impl FnOnce() -> Result<T, ()>,
+) -> Option<Result<T, ()>> {
+    use std::hash::{Hash, Hasher};
+    let dir = std::env::var_os("MOPE_VOICE_CACHE").map(PathBuf::from)?;
+    assert!(
+        dir.is_absolute()
+            && (dir.starts_with(std::env::temp_dir()) || dir.starts_with("/private/tmp")),
+        "cache must be in the temp directory"
+    );
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    samples.len().hash(&mut hash);
+    for x in samples {
+        x.to_bits().hash(&mut hash);
+    }
+    let file = dir.join(format!("{prefix}{:016x}.json", hash.finish()));
+    if let Ok(bytes) = std::fs::read(&file) {
+        return Some(Ok(serde_json::from_slice(&bytes).unwrap()));
+    }
+    let result = infer();
+    if let Ok(ref tags) = result {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let temporary = file.with_extension(format!(
+            "{}-{}.tmp",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::write(&temporary, serde_json::to_vec(tags).unwrap()).unwrap();
+        std::fs::rename(temporary, file).unwrap();
+    }
+    Some(result)
+}
+
 /// Speakers used to choose thresholds. Reported numbers come from the other speakers.
 const ARCTIC_TUNE: [&str; 3] = ["awb", "bdl", "clb"];
 const ARCTIC_REPORT: [&str; 4] = ["jmk", "ksp", "rms", "slt"];
@@ -21,13 +60,10 @@ const ARCTIC_REPORT: [&str; 4] = ["jmk", "ksp", "rms", "slt"];
 /// 74 to 82 s of unique speech; the reading loops it to 180 s, so later mood episodes largely
 /// repeat earlier audio and the three minutes are not independent samples.
 const READING_SECONDS: usize = 180;
-/// Paced regression guard for neutral reading (voice.md section 8). RELAXED from the original
-/// target of 2 changes a minute: the owner decided to keep the current rules and this gate.
-/// Measured means over the four report speakers, live real time: 2.17 (fails 2.0), 1.83, 1.92.
-/// The mean must be at most 2.5 and no speaker above 3. Three minutes per speaker resolves .33 a
-/// minute, and the audio repeats, so a per-speaker gate near 2 measures jitter, not calm.
-const MOOD_CHANGES_MAX_MEAN: f64 = 2.5;
-const MOOD_CHANGES_MAX_SPEAKER: f64 = 3.0;
+/// Owner-approved calm-reading trade-off for earlier, more visible emotion.
+/// Three minutes of looped speech resolves only .33 changes/minute.
+const MOOD_CHANGES_MAX_MEAN: f64 = 4.0;
+const MOOD_CHANGES_MAX_SPEAKER: f64 = 5.0;
 /// Normal inference cost, and the cost of a PC twice as slow again (plan section 3).
 const NORMAL_COST: Duration = Duration::from_millis(200);
 const SLOW_COST: Duration = Duration::from_millis(500);
@@ -293,6 +329,7 @@ fn record_clips(root: &Path, path: &Path) -> [Vec<Clip>; 2] {
 struct ClipScores {
     balanced: f64,
     names: f64,
+    emotional_names: f64,
     precision: f64,
     neutral_stays: f64,
     basic_high: f64,
@@ -308,10 +345,12 @@ fn clip_scores(
     split: Option<bool>,
 ) -> ClipScores {
     let mut stats = ClipScores::default();
+    let basic_params = params.for_mode(Mode::Basic);
     for seed in 0..10 {
         let mut order: Vec<_> = (0..clips.len()).collect();
         shuffle(&mut order, seed);
         let mut speakers: BTreeMap<&str, Baseline> = BTreeMap::new();
+        let mut basic_speakers: BTreeMap<&str, Baseline> = BTreeMap::new();
         let mut matrix = [[0usize; 5]; 5];
         let (mut high, mut high_n, mut low, mut low_n, mut neutral, mut neutral_n) =
             (0, 0, 0, 0, 0, 0);
@@ -319,7 +358,11 @@ fn clip_scores(
         for i in order {
             let c = clips[i];
             let b = speakers.entry(&c.speaker).or_default();
-            if let Some(z) = b.z(c.x, &params.floor) {
+            let basic = basic_speakers.entry(&c.speaker).or_default();
+            let mut basic_x = c.x;
+            basic_x[3..].fill(0.);
+            {
+                let z = b.z(c.x, &params.floor, params.warmup);
                 let pr: [f32; 5] = std::array::from_fn(|i| c.x[3 + i].exp());
                 if split.is_none_or(|s| tune_speaker(&c.speaker) == s) {
                     n_eval += 1;
@@ -329,9 +372,13 @@ fn clip_scores(
                         surprise: true,
                         basic: true,
                     };
-                    let mood = rules::choose(z, &pr, Mode::Model, tune, ready, params);
+                    let mood = z.map_or(Mood::Neutral, |z| {
+                        rules::choose(z, &pr, Mode::Model, tune, ready, params)
+                    });
                     matrix[c.label][class(mood)] += 1;
-                    let hype = rules::scores(z, Mode::Basic).0 > 1.;
+                    let hype = basic
+                        .z(basic_x, &basic_params.floor, basic_params.warmup)
+                        .is_some_and(|z| rules::scores(z, Mode::Basic).0 > 1.);
                     if c.label == 1 || c.label == 2 {
                         high_n += 1;
                         high += usize::from(hype);
@@ -346,7 +393,8 @@ fn clip_scores(
                     }
                 }
             }
-            b.push(c.x, c.seconds);
+            b.observe(c.x, c.seconds, params);
+            basic.observe(basic_x, c.seconds, &basic_params);
         }
         if n_eval == 0 {
             continue;
@@ -359,6 +407,15 @@ fn clip_scores(
             .sum::<f64>()
             / classes as f64;
         stats.names += named as f64 / n.max(1) as f64;
+        let emotional: usize = matrix[1..classes]
+            .iter()
+            .map(|r| r.iter().sum::<usize>())
+            .sum();
+        let emotional_named: usize = matrix[1..classes]
+            .iter()
+            .map(|r| r[1..].iter().sum::<usize>())
+            .sum();
+        stats.emotional_names += emotional_named as f64 / emotional.max(1) as f64;
         stats.precision += correct as f64 / named.max(1) as f64;
         stats.neutral_stays += matrix[0][0] as f64 / matrix[0].iter().sum::<usize>().max(1) as f64;
         stats.basic_high += high as f64 / high_n.max(1) as f64;
@@ -367,6 +424,7 @@ fn clip_scores(
     }
     stats.balanced /= 10.;
     stats.names /= 10.;
+    stats.emotional_names /= 10.;
     stats.precision /= 10.;
     stats.neutral_stays /= 10.;
     stats.basic_high /= 10.;
@@ -374,23 +432,6 @@ fn clip_scores(
     stats.basic_neutral /= 10.;
     stats.laugh = clips.iter().filter(|c| c.laugh).count() as f64 / clips.len().max(1) as f64;
     stats
-}
-
-fn quantiles(mut v: Vec<f32>) -> String {
-    if v.is_empty() {
-        return "n=0".into();
-    }
-    v.sort_unstable_by(f32::total_cmp);
-    let at = |p: f32| v[((v.len() - 1) as f32 * p).round() as usize];
-    format!(
-        "n={} p10={:.3} p50={:.3} p90={:.3} p95={:.3} p99={:.3}",
-        v.len(),
-        at(0.1),
-        at(0.5),
-        at(0.9),
-        at(0.95),
-        at(0.99)
-    )
 }
 
 #[test]
@@ -404,236 +445,122 @@ fn corpus() {
     let sets = record_clips(&root, &path);
     let tune = Tune::default();
     let params = Params::default();
+    let mut failures = Vec::new();
     for (name, clips, classes) in [("acted", &sets[0], 4), ("conversational", &sets[1], 5)] {
         assert!(!clips.is_empty());
         let all: Vec<&Clip> = clips.iter().collect();
+        let mut counts = [0usize; 5];
+        for c in &all {
+            if !tune_speaker(&c.speaker) {
+                counts[c.label] += 1;
+            }
+        }
+        eprintln!("{name} report class counts neutral/happy/angry/sad/surprised: {counts:?}");
+        let before = clip_scores(&all, classes, &tune, &previous_params(), Some(false));
         let report = clip_scores(&all, classes, &tune, &params, Some(false));
-        let tuned = clip_scores(&all, classes, &tune, &params, Some(true));
-        eprintln!("{name} report speakers: {report:?}");
-        eprintln!("{name} tune speakers: {tuned:?}");
-        assert!(report.laugh <= 0.02, "laughter on speech clips above 2%");
-        if name == "acted" {
-            assert!(report.balanced >= 0.45, "acted balanced accuracy below .45");
-            assert!(
-                report.neutral_stays >= 0.88,
-                "acted neutral stays below .88"
-            );
-            assert!(
-                report.basic_high >= 0.20,
-                "basic hype on angry or happy below 20%"
-            );
-            assert!(
-                report.basic_low <= 0.03,
-                "basic hype on neutral or sad above 3%"
-            );
+        eprintln!("{name} BEFORE report: {before:?}");
+        eprintln!("{name} AFTER report: {report:?}");
+        let checks = if name == "acted" {
+            vec![
+                (
+                    report.emotional_names >= 0.45,
+                    "acted emotional coverage below 45%",
+                ),
+                (report.precision >= 0.70, "acted named precision below 70%"),
+                (
+                    report.neutral_stays >= 0.88,
+                    "acted neutral retention below 88%",
+                ),
+                (report.balanced >= 0.45, "acted balanced accuracy below .45"),
+                (
+                    report.basic_high >= 0.20,
+                    "basic acted high recall below 20%",
+                ),
+                (
+                    report.basic_low <= 0.03,
+                    "basic acted low triggers above 3%",
+                ),
+            ]
         } else {
-            assert!(
-                report.basic_neutral <= 0.10,
-                "basic hype on conversational neutral above 10%"
-            );
+            vec![
+                (report.balanced >= 0.34, "MELD balanced accuracy below .34"),
+                (
+                    report.basic_neutral <= 0.10,
+                    "basic MELD neutral triggers above 10%",
+                ),
+            ]
+        };
+        for (passed, message) in checks {
+            if !passed {
+                failures.push(message);
+            }
+        }
+        if report.laugh > 0.02 {
+            failures.push("laughter on speech above 2%");
         }
     }
+    assert!(failures.is_empty(), "corpus target misses: {failures:?}");
 }
 
 /// Settings for the report: the shipped rules and the rules they replaced, plus each change alone.
 fn variants() -> Vec<(String, Params, Tune)> {
-    let shipped = Params::default();
-    let standard = Tune::default();
-    let original_floor = [1., 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5];
+    let old = previous_params();
+    let quick = Params {
+        warmup: 2,
+        model_run: 1,
+        smooth_seconds: 0.5,
+        ..old
+    };
     vec![
-        // Shipped rules: basic hype needs three windows (Params::default).
         (
-            "shipped (basic three windows)".to_string(),
-            shipped,
-            standard.clone(),
-        ),
-        // The two-window basic setting, as documented in voice.md section 5.
-        (
-            "basic two windows".into(),
+            "half-floors-calm".into(),
             Params {
-                basic_run: 2,
-                ..shipped
+                p_min: old.p_min.map(|p| p * 0.5),
+                calm_baseline: true,
+                calm_z: 1.5,
+                ..quick
             },
-            standard.clone(),
-        ),
-        // A longer mood hold, set as the user's Hold value. Applies to model and basic replays.
-        (
-            "hold 6 s (Tune.hold)".into(),
-            shipped,
-            Tune {
-                hold: 6.,
-                ..standard.clone()
-            },
+            Tune::default(),
         ),
         (
-            "absolute floors only".into(),
+            "responsive-calm".into(),
             Params {
-                floor: original_floor,
-                ..shipped
+                threshold: 0.8,
+                p_min: old.p_min.map(|p| p * 0.25),
+                calm_baseline: true,
+                calm_z: 1.5,
+                ..quick
             },
-            standard.clone(),
+            Tune::default(),
+        ),
+        ("before".into(), old, Tune::default()),
+        (
+            "responsive".into(),
+            Params {
+                threshold: 0.8,
+                p_min: old.p_min.map(|p| p * 0.25),
+                ..quick
+            },
+            Tune::default(),
         ),
         (
-            "sd floors only".into(),
+            "calm-learning".into(),
             Params {
-                p_min: [0.; 5],
-                ..shipped
+                calm_baseline: true,
+                ..quick
             },
-            standard.clone(),
-        ),
-        (
-            "original rules".into(),
-            Params {
-                floor: original_floor,
-                p_min: [0.; 5],
-                basic_run: 1,
-            },
-            standard,
+            Tune::default(),
         ),
     ]
 }
 
-/// Experiment grid. Only aggregates are printed.
+/// Cached tuning experiments never score MELD or report speakers.
 #[test]
-#[ignore = "replay the local corpus under alternative rule settings; tools/voice-eval.sh --grid"]
+#[ignore = "tune-only alternatives; tools/voice-eval.sh --grid"]
 fn grid_experiment() {
-    let (Some(root), Some(path)) = (assets(), model_path()) else {
-        eprintln!("SKIP grid: MOPE_VOICE_ASSETS and MOPE_SENSEVOICE_MODEL required");
-        return;
-    };
-    assert!(budget::lower_priority());
-    let sets = record_clips(&root, &path);
-    eprintln!(
-        "recorded clips: acted={} conversational={}",
-        sets[0].len(),
-        sets[1].len()
-    );
-    let names = ["H", "S", "A", "N", "U"];
-    let idx = [
-        (0usize, "happy"),
-        (1, "sad"),
-        (2, "angry"),
-        (4, "surprised"),
-    ];
-    for (set, title) in [(0usize, "acted"), (1, "conversational")] {
-        for (k, emo) in idx {
-            let (mut neu, mut hit) = (Vec::new(), Vec::new());
-            for c in sets[set].iter().filter(|c| tune_speaker(&c.speaker)) {
-                let p = c.x[3 + k].exp();
-                if c.label == 0 {
-                    neu.push(p);
-                } else if c.label == class_index(emo) {
-                    hit.push(p);
-                }
-            }
-            eprintln!("{title} tune p{}: neutral {}", names[k], quantiles(neu));
-            eprintln!("{title} tune p{}: {emo} {}", names[k], quantiles(hit));
-        }
-    }
-    // MOPE_VOICE_VARIANT=<text> runs only the variants whose name contains the text.
-    let only = std::env::var("MOPE_VOICE_VARIANT").ok();
-    for (name, params, tune) in variants() {
-        if only.as_deref().is_some_and(|f| !name.contains(f)) {
-            continue;
-        }
-        for cost in [NORMAL_COST, SLOW_COST] {
-            eprintln!(
-                "{}",
-                evaluate(&name, &params, &tune, cost, &sets, &root, path.as_path())
-            );
-        }
-    }
-}
-/// Label index for a named emotion in the clip table.
-fn class_index(name: &str) -> usize {
-    match name {
-        "happy" => 1,
-        "sad" => 3,
-        "angry" => 2,
-        "surprised" => 4,
-        _ => usize::MAX,
-    }
-}
-
-/// One row: clip scores on report and tune speakers, and streaming changes per minute.
-fn evaluate(
-    name: &str,
-    params: &Params,
-    replay_tune: &Tune,
-    cost: Duration,
-    sets: &[Vec<Clip>; 2],
-    root: &Path,
-    model: &Path,
-) -> String {
-    // Clip scores use the default Tune: they do not run hold or the streaming guards.
-    let tune = Tune::default();
-    let acted: Vec<&Clip> = sets[0].iter().collect();
-    let conv: Vec<&Clip> = sets[1].iter().collect();
-    let a_report = clip_scores(&acted, 4, &tune, params, Some(false));
-    let a_tune = clip_scores(&acted, 4, &tune, params, Some(true));
-    let c_report = clip_scores(&conv, 5, &tune, params, Some(false));
-    let c_tune = clip_scores(&conv, 5, &tune, params, Some(true));
-    let speakers: Vec<&str> = ARCTIC_TUNE.iter().chain(&ARCTIC_REPORT).copied().collect();
-    let streams: Vec<(&str, Stream, Stream)> = std::thread::scope(|s| {
-        let handles: Vec<_> = speakers
-            .iter()
-            .map(|spk| {
-                s.spawn(move || {
-                    let audio = reading(root, spk, READING_SECONDS);
-                    (
-                        *spk,
-                        replay(&audio, Some(model), *params, replay_tune, cost),
-                        replay(&audio, None, *params, replay_tune, cost),
-                    )
-                })
-            })
-            .collect();
-        handles.into_iter().map(|h| h.join().unwrap()).collect()
-    });
-    let rate = |tuned: bool, model: bool| -> (f64, f64) {
-        let v: Vec<f64> = streams
-            .iter()
-            .filter(|(spk, _, _)| ARCTIC_TUNE.contains(spk) == tuned)
-            .map(|(_, m, b)| {
-                if model {
-                    m.per_minute()
-                } else {
-                    b.per_minute()
-                }
-            })
-            .collect();
-        let mean = v.iter().sum::<f64>() / v.len() as f64;
-        let max = v.iter().copied().fold(0., f64::max);
-        (mean, max)
-    };
-    let (mr_mean, mr_max) = rate(false, true);
-    let (mt_mean, mt_max) = rate(true, true);
-    let (br_mean, br_max) = rate(false, false);
-    let (bt_mean, bt_max) = rate(true, false);
-    let per: Vec<String> = streams
-        .iter()
-        .map(|(spk, m, b)| format!("{spk}:{:.2}/{:.2}", m.per_minute(), b.per_minute()))
-        .collect();
-    let runs = streams.iter().map(|(_, m, _)| m.runs).sum::<u64>() / streams.len() as u64;
-    format!(
-        "VARIANT {name} at run cost {} ms\n  per speaker model/basic per min: {}\n  model analysed windows per speaker {runs}\n  report speakers per min: model mean={mr_mean:.2} max={mr_max:.2}; basic mean={br_mean:.2} max={br_max:.2}\n  tune speakers per min: model mean={mt_mean:.2} max={mt_max:.2}; basic mean={bt_mean:.2} max={bt_max:.2}\n  acted report: balanced={:.3} neutral_stays={:.3} precision={:.3} names={:.3}; acted tune: balanced={:.3}\n  conv report: precision={:.3} neutral_stays={:.3} names={:.3}; conv tune: precision={:.3}\n  basic report: acted hype high={:.3} low={:.3} conv neutral={:.3}; laugh clips acted={:.3} conv={:.3}",
-        cost.as_millis(),
-        per.join("  "),
-        a_report.balanced,
-        a_report.neutral_stays,
-        a_report.precision,
-        a_report.names,
-        a_tune.balanced,
-        c_report.precision,
-        c_report.neutral_stays,
-        c_report.names,
-        c_tune.precision,
-        a_report.basic_high,
-        a_report.basic_low,
-        c_report.basic_neutral,
-        a_report.laugh,
-        c_report.laugh,
-    )
+    visibility_sweep();
+    reading_candidates();
+    prosody_rescue();
 }
 
 #[cfg(unix)]
@@ -675,6 +602,10 @@ fn neutral_reading_and_cpu_paced() {
         eprintln!("SKIP reading: MOPE_VOICE_ASSETS required");
         return;
     };
+    assert!(
+        std::env::var_os("MOPE_VOICE_CACHE").is_none(),
+        "paced CPU measurement must run without a cache"
+    );
     let model = model_path();
     for use_model in [false, true] {
         if use_model && model.is_none() {
@@ -851,5 +782,115 @@ fn laughter_stream() {
             "breathing" => assert!(rate <= 0.06, "breathing flagged above 6%"),
             _ => {}
         }
+    }
+}
+
+fn visibility_sweep() {
+    let sets = record_clips(&assets().unwrap(), &model_path().unwrap());
+    let acted: Vec<_> = sets[0].iter().collect();
+    for floor in [0.5, 0.75, 1.] {
+        for probability in [0.1, 0.25, 0.5, 0.75, 1.] {
+            for threshold in [0.6, 0.8, 1.] {
+                for calm_baseline in [false, true] {
+                    let mut p = Params {
+                        threshold,
+                        warmup: 2,
+                        model_run: 1,
+                        smooth_seconds: 0.5,
+                        calm_baseline,
+                        calm_z: 1.5,
+                        ..previous_params()
+                    };
+                    for i in [3, 4, 5, 7] {
+                        p.floor[i] = floor;
+                    }
+                    p.p_min = p.p_min.map(|v| v * probability);
+                    let s = clip_scores(&acted, 4, &Tune::default(), &p, Some(true));
+                    eprintln!(
+                        "TUNE floor={floor} probability={probability} threshold={threshold} calm={calm_baseline}: coverage={:.3} precision={:.3} neutral={:.3} balanced={:.3}",
+                        s.emotional_names, s.precision, s.neutral_stays, s.balanced
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn prosody_rescue() {
+    let sets = record_clips(&assets().unwrap(), &model_path().unwrap());
+    let clips: Vec<_> = sets[0]
+        .iter()
+        .filter(|c| tune_speaker(&c.speaker))
+        .collect();
+    let params = Params::default();
+    let mut counts = [0usize; 4];
+    for seed in 0..10 {
+        let mut order: Vec<_> = (0..clips.len()).collect();
+        shuffle(&mut order, seed);
+        let mut speakers: BTreeMap<&str, Baseline> = BTreeMap::new();
+        for i in order {
+            let c = clips[i];
+            let b = speakers.entry(&c.speaker).or_default();
+            if let Some(z) = b.z(c.x, &params.floor, params.warmup) {
+                let pr = std::array::from_fn(|i| c.x[3 + i].exp());
+                let ready = Ready {
+                    angry: true,
+                    sad: true,
+                    surprise: true,
+                    basic: true,
+                };
+                if rules::choose(z, &pr, Mode::Model, &Tune::default(), ready, &params)
+                    == Mood::Neutral
+                    && rules::scores(z, Mode::Basic).0 > 1.5
+                    && z[0] > 1.
+                    && z[2] > 1.
+                {
+                    counts[c.label] += 1;
+                }
+            }
+            b.observe(c.x, c.seconds, &params);
+        }
+    }
+    let n = counts.iter().sum::<usize>();
+    eprintln!(
+        "PROSODY RESCUE tune over ten orders: eligible={n} happy={} neutral={} angry={} sad={} happy_precision={:.3}",
+        counts[1],
+        counts[0],
+        counts[2],
+        counts[3],
+        counts[1] as f64 / n.max(1) as f64
+    );
+}
+
+fn previous_params() -> Params {
+    Params {
+        floor: [1., 0.5, 0.5, 1., 1., 1., 0.5, 1.],
+        p_min: [0.04, 0.1, 0.03, 0., 0.04],
+        basic_run: 3,
+        threshold: 1.,
+        smooth_seconds: 1.5,
+        model_run: 2,
+        warmup: 5,
+        calm_baseline: false,
+        calm_z: 0.75,
+    }
+}
+
+mod response;
+
+fn reading_candidates() {
+    let root = assets().unwrap();
+    let path = model_path().unwrap();
+    for (name, params, tune) in variants() {
+        let mut rates = Vec::new();
+        for speaker in ARCTIC_TUNE {
+            let audio = reading(&root, speaker, READING_SECONDS);
+            rates.push(replay(&audio, Some(&path), params, &tune, NORMAL_COST).per_minute());
+        }
+        eprintln!(
+            "READING TUNE {name}: mean={:.3} max={:.3} per_speaker={rates:?}",
+            rates.iter().sum::<f64>() / rates.len() as f64,
+            rates.iter().copied().fold(0., f64::max)
+        );
     }
 }

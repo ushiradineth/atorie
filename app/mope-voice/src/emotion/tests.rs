@@ -21,20 +21,20 @@ fn level_examples() {
 fn baseline_excludes_current_floors_and_roundtrip() {
     let mut b = Baseline::default();
     for _ in 0..5 {
-        assert!(b.z([9.; 8], &super::baseline::FLOORS).is_none());
+        assert!(b.z([9.; 8], &super::baseline::FLOORS, 5).is_none());
         b.push([2.; 8], 1.);
     }
     assert_eq!(
-        b.z([3.; 8], &super::baseline::FLOORS).unwrap(),
+        b.z([3.; 8], &super::baseline::FLOORS, 5).unwrap(),
         [1., 2., 2., 1., 1., 1., 2., 1.]
     );
     let profile = b.profile().unwrap();
     assert_eq!(
-        Baseline::from_profile(&profile).z([3.; 8], &super::baseline::FLOORS),
-        b.z([3.; 8], &super::baseline::FLOORS)
+        Baseline::from_profile(&profile).z([3.; 8], &super::baseline::FLOORS, 5),
+        b.z([3.; 8], &super::baseline::FLOORS, 5)
     );
     b.push([100.; 8], 1.);
-    assert!(b.z([3.; 8], &super::baseline::FLOORS).unwrap()[0] < 0.);
+    assert!(b.z([3.; 8], &super::baseline::FLOORS, 5).unwrap()[0] < 0.);
 }
 #[test]
 fn reads_only_two_rows_and_softmaxes_all_columns() {
@@ -65,7 +65,7 @@ fn formulas_unclamped() {
     );
 }
 fn decision(r: &mut Rules, z: [f32; 8], at: u64, t: &Tune) -> Output {
-    r.update(z, [1.; 5], 1.);
+    r.update(z, [1.; 5], 1., &Params::default());
     r.tick(
         at,
         0.,
@@ -78,13 +78,13 @@ fn decision(r: &mut Rules, z: [f32; 8], at: u64, t: &Tune) -> Output {
     )
 }
 #[test]
-fn angry_sad_guards_hold_rivals_and_hysteresis() {
+fn clear_anger_and_sadness_enter_immediately_then_hold() {
     let t = Tune::default();
     let mut r = Rules::default();
     let mut z = [0.; 8];
     z[5] = 4.;
     z[..3].fill(2.);
-    assert_eq!(decision(&mut r, z, 16000, &t).mood, Mood::Neutral);
+    assert_eq!(decision(&mut r, z, 16000, &t).mood, Mood::Angry);
     assert_eq!(decision(&mut r, z, 32000, &t).mood, Mood::Angry);
     let mut happy = [0.; 8];
     happy[3] = 8.;
@@ -93,7 +93,7 @@ fn angry_sad_guards_hold_rivals_and_hysteresis() {
     let mut r = Rules::default();
     let mut sad = [-3.; 8];
     sad[4] = 4.;
-    assert_eq!(decision(&mut r, sad, 16000, &t).mood, Mood::Neutral);
+    assert_eq!(decision(&mut r, sad, 16000, &t).mood, Mood::Sad);
     assert_eq!(decision(&mut r, sad, 32000, &t).mood, Mood::Sad);
     let mut r = Rules::default();
     let mut z = [0.; 8];
@@ -374,17 +374,17 @@ fn warmup_smoothing_missing_pitch_and_short_speech_budget_guard() {
     assert!(e.rules.output.laugh);
     assert!(e.baseline.profile().is_none());
     let mut r = Rules::default();
-    r.update([2.; 8], [1.; 5], 1.);
+    r.update([2.; 8], [1.; 5], 1., &Params::default());
     assert_eq!(r.smooth, Some([2.; 8]));
-    r.update([4.; 8], [1.; 5], 1.);
-    let alpha = 1. - (-1f32 / 1.5).exp();
+    r.update([4.; 8], [1.; 5], 1., &Params::default());
+    let alpha = 1. - (-1f32 / Params::default().smooth_seconds).exp();
     assert!((r.smooth.unwrap()[0] - (2. + 2. * alpha)).abs() < 1e-6);
 }
 #[test]
 fn silence_does_not_reactivate_stale_mood_at_first_speech_block() {
     let mut r = Rules::default();
     let t = Tune::default();
-    r.update([3.; 8], [1.; 5], 1.);
+    r.update([3.; 8], [1.; 5], 1., &Params::default());
     assert_eq!(
         r.tick(0, 0., Mode::Basic, &t, &two(), true, None, 16000)
             .mood,
@@ -435,7 +435,7 @@ fn intensity_recomputes_once_per_second_and_edges_bypass_cadence() {
         hold: 20.,
         ..Tune::default()
     };
-    r.update([2.; 8], [1.; 5], 1.);
+    r.update([2.; 8], [1.; 5], 1., &Params::default());
     r.tick(0, 0., Mode::Basic, &t, &two(), true, None, 16000);
     let start = r.tick(16000, 3., Mode::Basic, &t, &two(), true, None, 16000);
     let held = r.tick(
@@ -749,7 +749,12 @@ fn absolute_floor_rejects_a_relative_spike_in_model_mode() {
     // A large z-score from an implausibly small probability is not a mood.
     let t = Tune::default();
     let mut r = Rules::default();
-    r.update([0., 0., 0., 2., 0., 0., 0., 0.], [0.01, 0., 0., 0., 0.], 1.);
+    r.update(
+        [0., 0., 0., 2., 0., 0., 0., 0.],
+        [0.01, 0., 0., 0., 0.],
+        1.,
+        &Params::default(),
+    );
     assert_eq!(
         r.tick(
             16000,
@@ -765,7 +770,12 @@ fn absolute_floor_rejects_a_relative_spike_in_model_mode() {
         Mood::Neutral
     );
     let mut r = Rules::default();
-    r.update([0., 0., 0., 2., 0., 0., 0., 0.], [0.2, 0., 0., 0., 0.], 1.);
+    r.update(
+        [0., 0., 0., 2., 0., 0., 0., 0.],
+        [0.2, 0., 0., 0., 0.],
+        1.,
+        &Params::default(),
+    );
     assert_eq!(
         r.tick(
             16000,
@@ -973,4 +983,47 @@ fn live_pace_with_a_slow_model_drops_nothing_and_keeps_the_budget() {
     );
     assert!(share <= 1., "share is a fraction");
     assert!(e.runs >= 2, "analysis did not keep up its schedule");
+}
+
+#[test]
+fn expressive_minute_does_not_replace_a_calm_baseline() {
+    let params = Params::default();
+    let calm = [-30., 10., 12., -5., -5., -5., -1., -5.];
+    let excited = [-20., 18., 20., -1., -5., -5., -3., -5.];
+    let mut b = Baseline::default();
+    for _ in 0..40 {
+        b.observe(calm, 1., &params);
+    }
+    let before = b.profile().unwrap();
+    for _ in 0..60 {
+        b.observe(excited, 1., &params);
+    }
+    assert_eq!(b.profile(), Some(before));
+    assert!(b.z(excited, &params.floor, params.warmup).unwrap()[3] > 3.);
+    // Returning to ordinary speech still teaches a changed microphone level.
+    let mut quiet = calm;
+    quiet[0] -= 2.;
+    b.observe(quiet, 1., &params);
+    assert!(b.profile().unwrap().mean[0] < calm[0]);
+}
+
+#[test]
+fn two_windows_bootstrap_and_saved_profiles_still_work() {
+    let params = Params::default();
+    let mut b = Baseline::default();
+    assert!(b.z([1.; 8], &params.floor, params.warmup).is_none());
+    b.push([0.; 8], 1.);
+    assert!(b.z([1.; 8], &params.floor, params.warmup).is_none());
+    b.push([0.; 8], 1.);
+    assert!(b.z([1.; 8], &params.floor, params.warmup).is_some());
+    let old_profile = r#"{"mean":[0,0,0,0,0,0,0,0],"sd":[1,1,1,1,1,1,1,1]}"#;
+    let profile: ProfilePart = serde_json::from_str(old_profile).unwrap();
+    let mut e = Emotion::default();
+    e.load_profile(Some(&profile));
+    assert_eq!(e.baseline.profile(), Some(profile));
+    assert!(
+        e.baseline
+            .z([1.; 8], &params.floor, params.warmup)
+            .is_some()
+    );
 }

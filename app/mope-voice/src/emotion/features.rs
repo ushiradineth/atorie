@@ -109,6 +109,15 @@ type Plans = (Arc<dyn RealToComplex<f32>>, Arc<dyn ComplexToReal<f32>>);
 /// Autocorrelation for all lags comes from one FFT per frame, which is the same sums as the
 /// direct form: zero padding to 1024 keeps every lag up to 228 free of wrap-around.
 pub(super) fn prosody(samples: &[f32]) -> Option<[f32; 3]> {
+    #[cfg(test)]
+    if let Some(result) =
+        super::evaluation::cached_numbers("prosody-", samples, || Ok(prosody_uncached(samples)))
+    {
+        return result.expect("pure numeric feature extraction");
+    }
+    prosody_uncached(samples)
+}
+fn prosody_uncached(samples: &[f32]) -> Option<[f32; 3]> {
     static PLAN: OnceLock<Plans> = OnceLock::new();
     let (fwd, inv) = PLAN.get_or_init(|| {
         let mut planner = RealFftPlanner::<f32>::new();

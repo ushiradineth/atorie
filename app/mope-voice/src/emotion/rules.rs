@@ -10,18 +10,45 @@ pub(super) struct Params {
     pub p_min: [f32; 5],
     /// Consecutive windows basic hype needs.
     pub basic_run: u8,
+    pub threshold: f32,
+    pub smooth_seconds: f32,
+    pub model_run: u8,
+    pub warmup: usize,
+    pub calm_baseline: bool,
+    pub calm_z: f32,
 }
 impl Default for Params {
     fn default() -> Self {
         Self {
             floor: FLOORS,
-            p_min: [0.04, 0.1, 0.03, 0., 0.04],
+            p_min: [0.02, 0.05, 0.015, 0., 0.02],
             basic_run: 3,
+            threshold: 1.,
+            smooth_seconds: 0.5,
+            model_run: 1,
+            warmup: 2,
+            calm_baseline: true,
+            calm_z: 1.5,
         }
     }
 }
 
-/// Two-window guards that hold for the current window.
+impl Params {
+    pub fn for_mode(self, mode: Mode) -> Self {
+        if mode == Mode::Basic {
+            Self {
+                warmup: 5,
+                smooth_seconds: 1.5,
+                calm_baseline: false,
+                ..self
+            }
+        } else {
+            self
+        }
+    }
+}
+
+/// Consecutive-window and surprise readiness for the current window.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Ready {
     pub angry: bool,
@@ -61,9 +88,9 @@ impl Default for Rules {
 }
 impl Rules {
     /// Folds in an analysed window. `seconds` is the audio time since the previous one, so the
-    /// 1.5 s time constant holds whatever the cadence.
-    pub fn update(&mut self, z: [f32; 8], p: [f32; 5], seconds: f32) {
-        let alpha = 1. - (-seconds.max(0.) / 1.5).exp();
+    /// configured time constant holds whatever the cadence.
+    pub fn update(&mut self, z: [f32; 8], p: [f32; 5], seconds: f32, params: &Params) {
+        let alpha = 1. - (-seconds.max(0.) / params.smooth_seconds).exp();
         let s = self.smooth.get_or_insert(z);
         for (s, z) in s.iter_mut().zip(z) {
             *s += alpha * (z - *s);
@@ -101,6 +128,11 @@ impl Rules {
         self.output.arousal = arousal;
         self.output.valence = valence;
         let s = tune.sense;
+        let relative_s = if mode == Mode::Model {
+            s / params.threshold
+        } else {
+            s
+        };
         if new_window {
             let ok = |m| passes(m, z, arousal, s, 1., mode, &pr, params);
             self.angry = if ok(Mood::Angry) {
@@ -131,8 +163,8 @@ impl Rules {
             }
         } else {
             let ready = Ready {
-                angry: self.angry >= 2,
-                sad: self.sad >= 2,
+                angry: self.angry >= params.model_run,
+                sad: self.sad >= params.model_run,
                 surprise: self.surprise_armed,
                 basic: self.basic >= params.basic_run,
             };
@@ -147,8 +179,8 @@ impl Rules {
             let leave = !passes(current, z, arousal, s, 0.5, mode, &pr, params);
             let rival = candidate != Mood::Neutral
                 && candidate != current
-                && margin(candidate, z, arousal, s, mode)
-                    > margin(current, z, arousal, s, mode) + 0.4;
+                && margin(candidate, z, arousal, relative_s, mode)
+                    > margin(current, z, arousal, relative_s, mode) + 0.4;
             let next = if expired_surprise || !enabled {
                 Mood::Neutral
             } else if current == Mood::Neutral || interrupt || (!held && rival) {
@@ -171,7 +203,7 @@ impl Rules {
             self.next_level = (at / 16000 + 1) * 16000;
         }
         if periodic || new_window || previous_mood != self.output.mood {
-            self.output.level = intensity(self.output.mood, z, arousal, s, silence, mode);
+            self.output.level = intensity(self.output.mood, z, arousal, relative_s, silence, mode);
         }
         self.output.clone()
     }
@@ -213,8 +245,10 @@ pub(super) fn choose(
         (Mood::Surprised, ready.surprise),
     ] {
         let enabled = allowed(m, tune)
-            || (m == Mood::Happy && allowed(Mood::Hype, tune) && arousal > 0.8 / tune.sense);
-        let margin = margin(m, z, arousal, tune.sense, mode);
+            || (m == Mood::Happy
+                && allowed(Mood::Hype, tune)
+                && arousal > 0.8 * params.threshold / tune.sense);
+        let margin = margin(m, z, arousal, tune.sense / params.threshold, mode);
         if guard
             && enabled
             && passes(m, z, arousal, tune.sense, 1., mode, pr, params)
@@ -224,7 +258,10 @@ pub(super) fn choose(
             best = margin;
         }
     }
-    if candidate == Mood::Happy && allowed(Mood::Hype, tune) && arousal > 0.8 / tune.sense {
+    if candidate == Mood::Happy
+        && allowed(Mood::Hype, tune)
+        && arousal > 0.8 * params.threshold / tune.sense
+    {
         Mood::Hype
     } else {
         candidate
@@ -277,6 +314,11 @@ fn passes(
     pr: &[f32; 5],
     params: &Params,
 ) -> bool {
+    let s = if mode == Mode::Model {
+        s / params.threshold
+    } else {
+        s
+    };
     let relative = match m {
         Mood::Neutral => false,
         Mood::Happy => z[3] > k / s,
