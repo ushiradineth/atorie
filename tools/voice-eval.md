@@ -32,11 +32,17 @@ Local corpus layout (not shipped): `emo/meta.json` and 16 kHz mono 16-bit `emo/<
   Both the old and new rules run at fixed 200 ms and 500 ms analysis costs. The aim for happy/hype
   and anger is >=60% hits with median <=4 s at normal cost. Sad and slow-PC results are reported
   even when they miss. No detector or baseline is trained on report speakers.
+- `response::atypical_start_recovers`: each report speaker begins with 5 s happy, angry or sad,
+  then 175 s neutral. A second case loads a numeric profile derived from that opening and runs 180 s
+  neutral. Each of the 48 cases must reach five consecutive seconds of neutral within 30 s of the
+  neutral speech starting and stay at least 90% neutral in its last minute. The test prints the
+  worst case per opening emotion and profile condition. The previous rule is run too, for
+  comparison; only the current rule is asserted.
 - `neutral_reading_and_cpu_paced`: three minutes for each of four report ARCTIC speakers, neutral
   sentences looped in real time through `Emotion::process`, at live measured cost. Basic and model
-  runs are separate. There are no other measurements running during this CPU test. The mean gate
-  is now <=4 changes/minute, no speaker >5, replacing 2.5/3 by the emo2 owner decision. Each speaker
-  has only 74 to 82 s of unique speech looped to 180 s; the result resolves .33 changes/minute.
+  runs are separate. There are no other measurements running during this CPU test. The model gate
+  is at most 4 mood changes a minute on average and 5 for any speaker. Each speaker has only 74 to
+  82 s of unique speech looped to 180 s; the result resolves .33 changes/minute.
   Worst lag must remain <1 s and process CPU share averaged per instance <=20% of one core.
 - `silence_returns_to_neutral`: after a real non-neutral mood, silence returns to neutral within
   12 s in both modes.
@@ -56,62 +62,18 @@ failure status after printing both sets of results. A missed target is not conve
 ./tools/voice-eval.sh --model FILE --assets DIR --grid --cache /private/tmp/mope-voice-cache
 ```
 
-`grid_experiment` reuses derived features and reports only CREMA-D tuning speakers and ARCTIC
-awb/bdl/clb. MELD is reporting only. The grid tests sd floors, raw decision floors, relative
-thresholds and calm-window baseline learning. Candidate reading uses `Emotion::process` on the
-simulated clock. A tuning-only diagnostic checks whether loud/high prosody can rescue missed happy
-clips; it found only 16 happy out of 39 extra triggers across ten orders, 41%, so no such rule ships.
-No fitted classifier or new model/dependency was added. After warming the cache, the measured
-final tuning grid took 24.23 s, excluding compilation. The initial inference pass takes longer.
+`grid_experiment` reuses derived numbers and reports only CREMA-D tuning speakers and ARCTIC
+awb/bdl/clb. It compares full-learning windows (6, 10, 16) against expressive weights (.01, .1, .2),
+sweeps sd floors, probability floors, sensitivity and calm learning, compares calm-reading change
+rates on the simulated clock, and checks whether loud, high speech can rescue missed happy clips.
 
-The chosen half-probability-floor/calm-learning candidate has tuning coverage .551, named precision
-.831, neutral retention .888; calm reading mean/max 2.89/4.00 changes/minute. The more aggressive
-quarter-floor/.8-threshold candidate with calm learning reaches .673 coverage but .825 neutral
-retention and reading 3.78/5.00, so it was rejected. Bootstrap falls from five to two windows,
-smoothing from 1.5 to .5 s, and angry/sad entry from two to one analysed window. Relative thresholds
-and sd floors stay the same. Basic retains the old baseline, bootstrap, smoothing and guards.
+The chosen settings and the tuning figures are in
+[voice plan section 5](../docs/plans/voice.md#5-emotion-to-mood).
 
-## Before/after report
+## Results
 
-Clip figures below include bootstrap as neutral on both sides. Historical shipped 22% naming was
-on all clips after excluding bootstrap, so it is not the new emotional-coverage denominator.
-All values are at sensitivity 1. The original floors had report-speaker exposure; an early
-conservative emo2 candidate was also checked on report speakers before the final tune-only
-ranking. These results should not be described as a pristine unseen benchmark.
-
-| Report metric | Before | After |
-|---|---:|---:|
-| Acted emotional clips named | 25.3% | 49.6% |
-| Acted right when named, includes neutral false positives | 89.9% | 86.9% |
-| Acted neutral retained | 98.3% | 92.2% |
-| Acted balanced accuracy | .428 | .573 |
-| MELD balanced accuracy | .335 | .363 |
-| MELD neutral retained | 82.7% | 62.2% |
-| MELD right when named | 45.9% | 36.7% |
-
-Normal-cost streaming initial happy/hype improves 5/8 at 3.360 s to 8/8 at 2.856 s; anger
-8/8 at 3.360 s to 8/8 at 1.344 s. After 60 s of emotional speech, happy/hype improves 2/8 to
-7/8 and anger 0/8 to 8/8, with zero medians for retained moods. Sadness is weaker, including a
-6.864 s sustained median. The full table, 500 ms results and already-active counts are in
-voice.md section 8 and `.factory-report.md`.
-
-Laughter remains 22/30, with 0/30 keyboard/mouse/breath false positives, 1/30 coughs, and 0%
-on report speech. Silence returns to neutral in 10.000 s in both modes.
-
-| Mode | jmk changes/min | ksp | rms | slt | Mean | CPU/core per instance | Worst lag |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| Basic | .67 | .67 | 0 | 0 | .33 | .29% | 79 ms |
-| Model | 4.00 | 5.67 | 4.00 | 4.00 | 4.42 | 17.70% | 464 ms |
-
-**Calmness target missed:** model mean 4.42 exceeds 4, and ksp 5.67 exceeds 5. The 4/5
-assertions remain in place, and the full script exits 1 for this miss. In accordance with the
-emo2 preference for visible emotion, the selected tuning-speaker settings are retained, with
-86.9% named precision on acted report clips. No report-driven retuning or relaxed gate hides the
-trade-off. CPU and lag pass unchanged limits; max model analysis was 452 ms, with 157 to 160
-analyses per speaker. Basic remains unchanged. Paced wall times were 180.0 s basic and 182.3 s
-model. These live readings use different speakers and cadence from the 2.89/min tuning replay.
-Only 74 to 82 s of unique neutral speech per speaker is looped to three minutes.
-
+Before (the rules on `main`) and after are in
+[voice plan section 8](../docs/plans/voice.md#8-test-plan).
 
 ## Limits
 

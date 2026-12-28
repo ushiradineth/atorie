@@ -138,3 +138,110 @@ fn streaming_response() {
         }
     }
 }
+
+/// One opening emotion and profile condition, over the speakers.
+#[derive(Clone)]
+struct Recovery {
+    trials: usize,
+    passed: usize,
+    minimum_neutral: f64,
+    maximum_delay: f64,
+}
+impl Default for Recovery {
+    fn default() -> Self {
+        Self {
+            trials: 0,
+            passed: 0,
+            minimum_neutral: 1.,
+            maximum_delay: 0.,
+        }
+    }
+}
+
+#[test]
+#[ignore = "atypical opening and stale profile followed by steady neutral speech"]
+fn atypical_start_recovers() {
+    let root = assets().unwrap();
+    let path = model_path().unwrap();
+    let tuning = std::env::var_os("MOPE_VOICE_TUNE_ONLY").is_some();
+    let streams = acted_streams(&root, tuning);
+    assert!(!streams.is_empty());
+    let (mut e, fault) = Emotion::new(Some(&path));
+    assert_eq!(fault, None);
+    let mut failures = Vec::new();
+    for (name, params) in [("before", previous_params()), ("after", Params::default())] {
+        let mut results: [[Recovery; 3]; 2] = Default::default();
+        for (speaker, sources) in streams.iter().enumerate() {
+            for emotional in 1..4 {
+                // The profile is numeric calibration-like evidence from this speaker's
+                // atypical voice, not a label or a hand-picked neutral anchor.
+                let expressive = repeat_audio(&sources[emotional], 5);
+                let (x, _) = e.extract(&expressive[..48000]);
+                let profile = ProfilePart {
+                    mean: x.unwrap(),
+                    sd: params.floor,
+                };
+                for saved in [false, true] {
+                    e = Emotion {
+                        classifier: e.classifier.take(),
+                        params,
+                        priority: e.priority,
+                        ..Emotion::default()
+                    }
+                    .simulated(NORMAL_COST);
+                    let mut audio = if saved {
+                        e.load_profile(Some(&profile));
+                        Vec::new()
+                    } else {
+                        expressive.clone()
+                    };
+                    let neutral_at = if saved { 0. } else { 5. };
+                    audio.extend(repeat_audio(&sources[0], if saved { 180 } else { 175 }));
+                    let mut neutral_start = None;
+                    let mut recovered = None;
+                    let mut neutral_tail = 0usize;
+                    let mut tail = 0usize;
+                    for b in blocks(&audio) {
+                        let o = e.process(&b, gate(&b)).unwrap();
+                        let t = (b.start + 256) as f64 / 16000.;
+                        if b.start >= 120 * 16000 {
+                            tail += 1;
+                            neutral_tail += usize::from(o.mood == Mood::Neutral);
+                        }
+                        if t < neutral_at {
+                            continue;
+                        }
+                        if o.mood == Mood::Neutral {
+                            let start = *neutral_start.get_or_insert(t);
+                            if recovered.is_none() && t - start >= 5. {
+                                recovered = Some(t - neutral_at);
+                            }
+                        } else {
+                            neutral_start = None;
+                        }
+                    }
+                    let fraction = neutral_tail as f64 / tail as f64;
+                    let passed = recovered.is_some_and(|s| s <= 30.) && fraction >= 0.90;
+                    let r = &mut results[usize::from(saved)][emotional - 1];
+                    r.trials += 1;
+                    r.passed += usize::from(passed);
+                    r.minimum_neutral = r.minimum_neutral.min(fraction);
+                    let delay = recovered.unwrap_or(f64::INFINITY);
+                    r.maximum_delay = r.maximum_delay.max(delay);
+                    if name == "after" && !passed {
+                        failures.push(format!("speaker ordinal {} emotion={emotional} saved={saved} neutral={fraction:.3} recovery={delay:.3}", speaker + 1));
+                    }
+                }
+            }
+        }
+        for (saved, group) in results.iter().enumerate() {
+            for (emotion, r) in ["happy", "angry", "sad"].into_iter().zip(group) {
+                eprintln!(
+                    "RECOVERY {name} tune={tuning} saved={saved} opening={emotion} passed={}/{} minimum_last_minute_neutral={:.3} maximum_recovery_seconds={:.3}",
+                    r.passed, r.trials, r.minimum_neutral, r.maximum_delay
+                );
+            }
+        }
+    }
+    assert!(failures.is_empty(), "neutral recovery: {failures:?}");
+}

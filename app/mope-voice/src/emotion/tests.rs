@@ -998,13 +998,25 @@ fn expressive_minute_does_not_replace_a_calm_baseline() {
     for _ in 0..60 {
         b.observe(excited, 1., &params);
     }
-    assert_eq!(b.profile(), Some(before));
-    assert!(b.z(excited, &params.floor, params.warmup).unwrap()[3] > 3.);
+    assert!(b.profile().unwrap().mean[3] > before.mean[3]);
+    let z = b.z(excited, &params.floor, params.warmup).unwrap();
+    let pr = std::array::from_fn(|i| excited[3 + i].exp());
+    let ready = rules::Ready {
+        angry: true,
+        sad: true,
+        surprise: true,
+        basic: true,
+    };
+    assert!(matches!(
+        rules::choose(z, &pr, Mode::Model, &Tune::default(), ready, &params),
+        Mood::Happy | Mood::Hype
+    ));
     // Returning to ordinary speech still teaches a changed microphone level.
     let mut quiet = calm;
     quiet[0] -= 2.;
+    let before_quiet = b.profile().unwrap().mean[0];
     b.observe(quiet, 1., &params);
-    assert!(b.profile().unwrap().mean[0] < calm[0]);
+    assert!(b.profile().unwrap().mean[0] < before_quiet);
 }
 
 #[test]
@@ -1026,4 +1038,135 @@ fn two_windows_bootstrap_and_saved_profiles_still_work() {
             .z([1.; 8], &params.floor, params.warmup)
             .is_some()
     );
+}
+
+#[test]
+fn atypical_opening_recovers_on_steady_normal_speech() {
+    let params = Params::default();
+    let normal = [-25., 14., 16., -3., -5., -3., -1., -6.];
+    let mut b = Baseline::default();
+    for _ in 0..5 {
+        b.observe([-40., 2., 4., -8., -1., -8., -4., -8.], 1., &params);
+    }
+    for _ in 0..30 {
+        b.observe(normal, 1., &params);
+    }
+    assert!(
+        b.z(normal, &params.floor, params.warmup)
+            .unwrap()
+            .iter()
+            .all(|z| z.abs() < 0.6)
+    );
+    for _ in 0..145 {
+        b.observe(normal, 1., &params);
+    }
+    assert!(
+        b.z(normal, &params.floor, params.warmup)
+            .unwrap()
+            .iter()
+            .all(|z| z.abs() < 0.2)
+    );
+}
+
+#[test]
+fn stale_saved_profile_recovers_on_steady_normal_speech() {
+    let params = Params::default();
+    for offset in [-1000., 1000.] {
+        let mut b = Baseline::from_profile(&ProfilePart {
+            mean: [offset; 8],
+            sd: [0.01; 8],
+        });
+        for _ in 0..30 {
+            b.observe([0.; 8], 1., &params);
+        }
+        assert!(
+            b.z([0.; 8], &params.floor, params.warmup)
+                .unwrap()
+                .iter()
+                .all(|z| z.abs() < 0.6)
+        );
+        for _ in 0..145 {
+            b.observe([0.; 8], 1., &params);
+        }
+        assert!(
+            b.z([0.; 8], &params.floor, params.warmup)
+                .unwrap()
+                .iter()
+                .all(|z| z.abs() < 0.2)
+        );
+    }
+}
+
+#[test]
+fn warm_baseline_eventually_learns_even_continuously_expressive_windows() {
+    let params = Params::default();
+    let calm = [-30., 10., 12., -5., -5., -5., -1., -5.];
+    let changed = [-20., 18., 20., -1., -5., -5., -3., -5.];
+    let mut b = Baseline::default();
+    for _ in 0..200 {
+        b.observe(calm, 1., &params);
+    }
+    for _ in 0..1800 {
+        b.observe(changed, 1., &params);
+    }
+    assert!(
+        b.z(changed, &params.floor, params.warmup)
+            .unwrap()
+            .iter()
+            .all(|z| z.abs() < 0.2)
+    );
+}
+
+#[test]
+fn strong_neutral_evidence_interrupts_a_model_hold_but_not_basic_hype() {
+    let params = Params::default();
+    let t = Tune {
+        hold: 20.,
+        ..Tune::default()
+    };
+    let z = [2., 2., 2., 0., 0., 4., 0., 0.];
+    let mut r = Rules::default();
+    r.update(z, [0.01, 0.01, 0.4, 0.02, 0.01], 1., &params);
+    assert_eq!(
+        r.tick(16000, 0., Mode::Model, &t, &params, true, None, 16000)
+            .mood,
+        Mood::Angry
+    );
+    r.update(z, [0.01, 0.01, 0.01, 0.8, 0.01], 1., &params);
+    assert_eq!(
+        r.tick(32000, 0., Mode::Model, &t, &params, true, None, 16000)
+            .mood,
+        Mood::Neutral
+    );
+    let mut basic = Rules::default();
+    let params = Params {
+        basic_run: 1,
+        ..params.for_mode(Mode::Basic)
+    };
+    basic.update(z, [0.01, 0.01, 0.01, 0.8, 0.01], 1., &params);
+    assert_eq!(
+        basic
+            .tick(16000, 0., Mode::Basic, &t, &params, true, None, 16000)
+            .mood,
+        Mood::Hype
+    );
+}
+
+#[test]
+fn strong_absolute_model_evidence_has_visible_intensity_with_a_flat_baseline_score() {
+    let params = Params::default();
+    let t = Tune::default();
+    for (mood, pr, prosody) in [
+        (Mood::Happy, [0.072, 0.01, 0.01, 0.01, 0.01], 0.),
+        (Mood::Angry, [0.01, 0.01, 0.096, 0.01, 0.01], 2.),
+    ] {
+        let mut r = Rules::default();
+        let mut z = [0.; 8];
+        z[..3].fill(prosody);
+        r.update(z, pr, 1., &params);
+        let out = r.tick(16000, 0., Mode::Model, &t, &params, true, None, 16000);
+        assert_eq!(out.mood, mood);
+        // p / floor - .5, with a flat z-score.
+        assert!((out.level - 0.7).abs() < 0.001, "{}", out.level);
+    }
 }

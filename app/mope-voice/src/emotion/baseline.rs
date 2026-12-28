@@ -1,4 +1,8 @@
-use super::ProfilePart;
+use super::{
+    ProfilePart,
+    rules::{self, Params},
+};
+use crate::wire::Mode;
 /// Minimum sd for loud, pitch, high, H, S, A, N, U. Raised for H, S, A, U after the
 /// neutral-reading change rate was measured: the wider floor keeps a calm speaker's
 /// ordinary fluctuation from reading as a mood.
@@ -30,32 +34,39 @@ impl Baseline {
             })
         })
     }
-    pub fn observe(&mut self, x: [f32; 8], seconds: f64, params: &super::rules::Params) {
+    /// Live learning. An expressive window weighs less, so a minute of excitement stays visible,
+    /// but never zero, so no baseline is frozen for good.
+    pub fn observe(&mut self, x: [f32; 8], speech_seconds: f64, params: &Params) {
+        let mut weight = 1.;
         if params.calm_baseline
+            && self.count >= params.learn_windows
             && let Some(z) = self.z(x, &params.floor, params.warmup)
         {
-            // Excluding expressive variance matters as much as excluding its mean.
-            // Learning keeps the original probability floors as mood decisions loosen.
-            let expressive = [3, 4, 5, 7]
+            let pr: [f32; 5] = std::array::from_fn(|i| x[3 + i].exp());
+            let prosody = rules::scores(z, Mode::Basic).0 > params.calm_z;
+            // H, S, A, U with the probability each must also exceed.
+            let named = [(0, 0.04), (1, 0.1), (2, 0.03), (4, 0.04)]
                 .into_iter()
-                .any(|i| z[i] > params.calm_z && x[i].exp() > [0.04, 0.1, 0.03, 0., 0.04][i - 3]);
-            let excited = super::rules::scores(z, crate::wire::Mode::Basic).0 > params.calm_z;
-            if expressive || excited {
-                return;
+                .any(|(i, p)| z[3 + i] > params.calm_z && pr[i] > p);
+            if (prosody || named) && !rules::neutral_evidence(&pr, params) {
+                weight = params.expressive_weight;
             }
         }
-        self.push(x, seconds);
+        self.push_weighted(x, speech_seconds, weight);
     }
     pub fn push(&mut self, x: [f32; 8], speech_seconds: f64) {
+        self.push_weighted(x, speech_seconds, 1.);
+    }
+    fn push_weighted(&mut self, x: [f32; 8], speech_seconds: f64, weight: f64) {
         let decay = 0.5_f64.powf(speech_seconds / 180.);
         self.weight *= decay;
         for (i, value) in x.into_iter().enumerate() {
             self.m2[i] *= decay;
             let delta = value as f64 - self.mean[i];
-            self.mean[i] += delta / (self.weight + 1.);
-            self.m2[i] += delta * (value as f64 - self.mean[i]);
+            self.mean[i] += weight * delta / (self.weight + weight);
+            self.m2[i] += weight * delta * (value as f64 - self.mean[i]);
         }
-        self.weight += 1.;
+        self.weight += weight;
         self.count += 1;
     }
     pub fn profile(&self) -> Option<ProfilePart> {

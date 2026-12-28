@@ -511,7 +511,13 @@ fn variants() -> Vec<(String, Params, Tune)> {
         smooth_seconds: 0.5,
         ..old
     };
+    // Relative thresholds at .8 of their size.
+    let eager = Tune {
+        sense: 1.25,
+        ..Tune::default()
+    };
     vec![
+        ("shipped".into(), Params::default(), Tune::default()),
         (
             "half-floors-calm".into(),
             Params {
@@ -525,23 +531,21 @@ fn variants() -> Vec<(String, Params, Tune)> {
         (
             "responsive-calm".into(),
             Params {
-                threshold: 0.8,
                 p_min: old.p_min.map(|p| p * 0.25),
                 calm_baseline: true,
                 calm_z: 1.5,
                 ..quick
             },
-            Tune::default(),
+            eager.clone(),
         ),
         ("before".into(), old, Tune::default()),
         (
             "responsive".into(),
             Params {
-                threshold: 0.8,
                 p_min: old.p_min.map(|p| p * 0.25),
                 ..quick
             },
-            Tune::default(),
+            eager,
         ),
         (
             "calm-learning".into(),
@@ -558,6 +562,7 @@ fn variants() -> Vec<(String, Params, Tune)> {
 #[test]
 #[ignore = "tune-only alternatives; tools/voice-eval.sh --grid"]
 fn grid_experiment() {
+    recovery_candidates();
     visibility_sweep();
     reading_candidates();
     prosody_rescue();
@@ -790,24 +795,29 @@ fn visibility_sweep() {
     let acted: Vec<_> = sets[0].iter().collect();
     for floor in [0.5, 0.75, 1.] {
         for probability in [0.1, 0.25, 0.5, 0.75, 1.] {
-            for threshold in [0.6, 0.8, 1.] {
+            for sense in [1., 1.25, 1.65] {
                 for calm_baseline in [false, true] {
                     let mut p = Params {
-                        threshold,
                         warmup: 2,
                         model_run: 1,
                         smooth_seconds: 0.5,
                         calm_baseline,
                         calm_z: 1.5,
+                        neutral_min: Some(0.1),
+                        absolute_min: Params::default().absolute_min,
                         ..previous_params()
                     };
                     for i in [3, 4, 5, 7] {
                         p.floor[i] = floor;
                     }
                     p.p_min = p.p_min.map(|v| v * probability);
-                    let s = clip_scores(&acted, 4, &Tune::default(), &p, Some(true));
+                    let tune = Tune {
+                        sense,
+                        ..Tune::default()
+                    };
+                    let s = clip_scores(&acted, 4, &tune, &p, Some(true));
                     eprintln!(
-                        "TUNE floor={floor} probability={probability} threshold={threshold} calm={calm_baseline}: coverage={:.3} precision={:.3} neutral={:.3} balanced={:.3}",
+                        "TUNE floor={floor} probability={probability} sense={sense} calm={calm_baseline}: coverage={:.3} precision={:.3} neutral={:.3} balanced={:.3}",
                         s.emotional_names, s.precision, s.neutral_stays, s.balanced
                     );
                 }
@@ -867,12 +877,15 @@ fn previous_params() -> Params {
         floor: [1., 0.5, 0.5, 1., 1., 1., 0.5, 1.],
         p_min: [0.04, 0.1, 0.03, 0., 0.04],
         basic_run: 3,
-        threshold: 1.,
         smooth_seconds: 1.5,
         model_run: 2,
         warmup: 5,
         calm_baseline: false,
         calm_z: 0.75,
+        learn_windows: 10,
+        expressive_weight: 0.1,
+        neutral_min: None,
+        absolute_min: None,
     }
 }
 
@@ -892,5 +905,24 @@ fn reading_candidates() {
             rates.iter().sum::<f64>() / rates.len() as f64,
             rates.iter().copied().fold(0., f64::max)
         );
+    }
+}
+
+fn recovery_candidates() {
+    let sets = record_clips(&assets().unwrap(), &model_path().unwrap());
+    let acted: Vec<_> = sets[0].iter().collect();
+    for learn_windows in [6, 10, 16] {
+        for expressive_weight in [0.01, 0.1, 0.2] {
+            let params = Params {
+                learn_windows,
+                expressive_weight,
+                ..Params::default()
+            };
+            let s = clip_scores(&acted, 4, &Tune::default(), &params, Some(true));
+            eprintln!(
+                "RECOVERY TUNE windows={learn_windows} weight={expressive_weight}: coverage={:.3} precision={:.3} neutral={:.3} balanced={:.3}",
+                s.emotional_names, s.precision, s.neutral_stays, s.balanced
+            );
+        }
     }
 }
