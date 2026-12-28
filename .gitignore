@@ -1,0 +1,8 @@
+app/target/
+node_modules/
+.direnv/
+dist/
+result
+.DS_Store
+*.log
+/tmp/
