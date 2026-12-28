@@ -498,22 +498,33 @@ new `Settings` fields, and test with a real old file.
 Everything new is a separate object, hidden until a voice message arrives. Do not touch `B.m` (smile, frown, open): `tick()`
 shows and hides everything in it by name. Do not call `Math.random` for the new motion, or the screenshots stop matching.
 
-**Mouth.** One dark shape with a tongue and a top row of teeth, replacing the smile only while `open` > .08.
+**Mouth.** One generated mouth for talking and moods, drawn where the smile is, with the smile's ink weight. Closed, it is
+the resting smile (or the sad face's frown); it morphs from there and never swaps to another mesh. It stands in for
+`B.m` while voice is on. The upper line keeps a slight smile, the lower line is a rounded bowl, and it is wider than tall.
 
-Shape names are those in the section 2 table.
+Shape names are those in the section 2 table. Sizes are multiples of the resting smile's width, ink included, at full
+opening and Mouth size 100%.
 
-| Shape | Width | Height | Look |
-|---|---|---|---|
-| closed | - | - | today's smile |
-| aa | 1.0 | 1.2 | tall oval, tongue |
-| ih | 1.2 | .5 | wide, teeth |
-| ou | .5 | .6 | small round |
-| ee | 1.25 | .75 | wide, teeth and tongue |
-| oh | .75 | 1.0 | round |
+| Shape | Width | Look |
+|---|---|---|
+| closed | 1.0 | today's smile |
+| aa | 1.4 | the deepest, tongue |
+| ih | 1.6 | wide and shallow, teeth |
+| ou | 1.05 | small cup |
+| ee | 1.6 | the widest, teeth and tongue |
+| oh | 1.2 | deep cup, tongue |
 
-Sizes multiply today's open mouth (.095 x .1), then scale by `open`. Blend with the five weights.
-`mope-voice` already smooths `open`, so ease by at most 25 ms here, both ways: a slow close would hide m, b and p.
-The mouth sits just above the sweater collar in the reference image, so fix the bottom lip, grow upwards, and lift the head by up to .04 while he talks.
+- `open` drives the opening and is eased by 20 ms, so m, b and p close. Width and the five weights ease more slowly (about
+  75 ms), so vowels flow.
+- Moods bend the talking mouth's corners: sad arches both lips, angry arches and squares it and shows gritted teeth, happy and
+  hype turn the corners up. After a phrase (0.6 s without sound) a mood shows its own mouth. Only laugh, hype and surprised are big.
+- Teeth and tongue grow out from under the lips only when the opening has room for them.
+- **Mouth size** (`voiceMouth`). `mope-voice` sends `open` times this setting. The overlay reads the setting from `config`,
+  divides it out again (up to 1) and scales the drawing: 0.45 of the added size at 30%, 0.61 at 50%, 1.3 at 200%.
+- **Fit.** The face between glasses and collar is short. The mouth slides up to stay above the collar and keeps 3 px of
+  skin under the glasses (at 1100x760). While it is in use, head and glasses sit about 3 px higher, steadily, so he does not bob.
+  Only when he looks so far down that no readable mouth fits does the head pitch back and lift further.
+- A frame (16 ms) changes the mouth by at most about 3 px in width, 7.5 in height and 4 in centre (same size).
 
 | Mood | Face | Body and extras |
 |---|---|---|
@@ -521,7 +532,7 @@ The mouth sits just above the sweater collar in the reference image, so fix the 
 | hype | today's hype, wide eyes, big open smile | today's hop, stronger with `level` |
 | angry | brows down and in, lids half down, wide mouth with teeth | leans forward, small shake, puff of steam, cat's ears back |
 | sad | today's sad, brows up in the middle | today's cloud, slower breathing |
-| surprised | brows high, lids gone, small round mouth | quick jump back, glasses bounce, cat looks at him |
+| surprised | brows high, lids gone, small O mouth | quick jump back, glasses bounce, cat looks at him |
 | laugh | eyes shut in arcs, wide open mouth | shoulders bounce about 5 times a second, head back |
 
 - **Brows** are new. The fringe and glasses fill that area, so draw them in front of the hair, cartoon style. Hidden when neutral.
@@ -529,7 +540,7 @@ The mouth sits just above the sweater collar in the reference image, so fix the 
 - Scale every mood by `level` (a manual mood counts as 1) and blend over about 250 ms. Typing paws, blinking and glasses keep working in every mood.
 - All 9 outfits must be checked: hats and the hoodie can cover brows.
 
-These proportions are a design proposal and have not been drawn. The owner should approve screenshots before merge.
+The drawn result is in `docs/reference/` (`mouths.png`, `moods.png`, `moods-by-outfit.png`). The owner should approve it before merge.
 
 ## 8. Test plan
 

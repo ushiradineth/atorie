@@ -246,7 +246,7 @@ const hand=q=>{const o=new T.Group(),p=new T.Group();o.add(p);p.scale.setScalar(
   o.userData.f=f;
   return o};
 h.userData.plaster.visible=false;
-buddies.mope={g,h,...makeFace(h,D,skin,{blush:0,lid:.31}),hands:[hand(-1),hand(1)],y:.66,tick(t,dt,s){g.scale.set(1+s.sad*.05-s.hype*.03,1-s.sad*.08+s.hype*.06,1)}};
+buddies.mope={g,h,D,...makeFace(h,D,skin,{blush:0,lid:.31}),hands:[hand(-1),hand(1)],y:.66,tick(t,dt,s){g.scale.set(1+s.sad*.05-s.hype*.03,1-s.sad*.08+s.hype*.06,1)}};
 }
 // ---- workshop: brick, wooden cogs that spin as he types, a jet blueprint, lanterns
 const shop=new T.Group(),cogs=[],lights=[];scene.add(shop);
@@ -296,33 +296,25 @@ const ztex=new T.CanvasTexture(zc),zs=[0,1,2].map(i=>{const z=new T.Sprite(new T
 
 // Voice art is separate from B.m: the original animation owns those three mouth names.
 const V={brows:[],cheeks:[],arcs:[],steam:[],lowerLids:[],roundEyes:[]};
+// the smile's anchor height on the head, the mouth's columns and ink ring sides, and the smile's ink radius
+const MY=-.28,MN=32,MR=10,INKR=.022;
 {const random=Math.random;let uuid=0;
  // Three's constructors generate random UUIDs. Isolate those from the existing blink/demo sequence.
  try{Math.random=()=>((uuid=(uuid+0x9e3779b9)>>>0)/4294967296);
  const B=buddies.mope;V.root=new T.Group();B.h.add(V.root);V.root.visible=false;
- const mouth=V.mouth=at(new T.Group(),0,-.26,1.48);V.root.add(mouth);
- // The oval's bottom stays at zero, so opening grows towards the bridge, away from the collar.
- V.cavity=at(ball(1,1,.22,toon(0x502139),hull(.10)),0,1,0);mouth.add(V.cavity);
- V.teeth=at(ball(.82,.19,.025,toon(0xfff3df),null),0,1.5,.27);
- V.tongue=at(ball(.55,.27,.025,toon(0xf08f9e),null),0,.43,.27);mouth.add(V.teeth,V.tongue);
- const grin=new T.Shape();grin.moveTo(-.9,1.9);grin.lineTo(.9,1.9);
- grin.quadraticCurveTo(1.05,1.9,1,1.55);grin.bezierCurveTo(.94,.55,.6,0,0,0);
- grin.bezierCurveTo(-.6,0,-.94,.55,-1,1.55);grin.quadraticCurveTo(-1.05,1.9,-.9,1.9);
- const grit=new T.Shape();grit.moveTo(-1,.25);grit.quadraticCurveTo(0,.85,1,.25);
- grit.lineTo(.83,1.55);grit.quadraticCurveTo(0,2.2,-.83,1.55);grit.closePath();
- const outlined=(shape,color)=>{const g=new T.Group(),geo=new T.ShapeGeometry(shape,32);
-   const rim=new T.Mesh(geo,flat(INK));rim.scale.set(1.10,1.10,1);rim.position.set(0,-.1,.22);
-   g.add(rim,at(new T.Mesh(geo,toon(color)),0,0,.24));mouth.add(g);return g};
- V.grin=outlined(grin,0x502139);V.grit=outlined(grit,0x502139);
- V.grin.add(at(box(1.68,.31,.025,toon(0xfff3df),0),0,1.64,.28));
- const teeth=new T.Shape();teeth.moveTo(-.72,.42);teeth.quadraticCurveTo(0,.9,.72,.42);
- teeth.lineTo(.64,1.52);teeth.quadraticCurveTo(0,1.99,-.64,1.52);teeth.closePath();
- V.grit.add(at(new T.Mesh(new T.ShapeGeometry(teeth,32),toon(0xfff3df)),0,0,.28));
- V.grit.add(new T.Mesh(loft([[-.73,1,.30],[0,1.32,.30],[.73,1,.30]],[.085,.085,.085],24,8),flat(INK)));
+ // One mouth for talking and moods. It sits where the smile does, in the same frame; closed it is the smile.
+ const mouth=V.mouth=stick(new T.Group(),0,MY,B.D,.02);V.root.add(mouth);
+ const mesh=(points,index,material)=>{const g=new T.BufferGeometry();g.setAttribute('position',new T.BufferAttribute(new Float32Array(points*3),3));g.setIndex(index);
+   const m=new T.Mesh(g,material);m.frustumCulled=false;mouth.add(m);return m};
+ const strip=material=>{const X=[];for(let i=0;i<MN;i++){const o=i*2;X.push(o,o+1,o+2,o+2,o+1,o+3)}return mesh(MN*2+2,X,material)};
+ const stroke=()=>{const X=[];for(let i=0;i<MN;i++)for(let k=0;k<MR;k++){const a=i*MR+k,b=i*MR+(k+1)%MR;X.push(a,b,a+MR,b,b+MR,a+MR)}return mesh((MN+1)*MR,X,flat(INK))};
+ V.cavity=strip(flat(0x5a2341));V.tongue=strip(flat(0xf08f9e));V.teeth=strip(flat(0xfff3df));
+ V.lips=[stroke(),stroke()];V.grit=stroke();
+ V.corners=[0,1].map(()=>{const c=new T.Mesh(new T.SphereGeometry(INKR,10,8),flat(INK));mouth.add(c);return c});
  V.baseEyes=B.eyes.map(e=>e.position.clone());
  V.baseUnderEyes=B.underEyes.map(e=>e.position.clone());
- V.clip=new T.Matrix4();V.meshClip=new T.Matrix4();V.point=new T.Vector3();V.projections=new WeakMap();
- V.bridge=B.glasses.children[B.glasses.children.length-1];V.collar=fan.M.children[1];V.faceRaise=0;
+ V.meshClip=new T.Matrix4();V.point=new T.Vector3();V.projections=new WeakMap();
+ V.bridge=B.glasses.children[B.glasses.children.length-1];V.collar=fan.M.children[1];
  const skin=reg('skin',toon(0xd99f78));
  [-1,1].forEach(q=>{
    const brow=new T.Shape();brow.moveTo(-.2,-.025);brow.quadraticCurveTo(0,-.015,.2,-.025);
@@ -359,14 +351,18 @@ const buddy=window.buddy={
 let wearing='shu',who='mope',mood='auto',over=false,demo=null,touched=false;
 const character=window.MOPE_CHARACTER;
 const voice={on:false,open:0,v:[1,0,0,0,0],mood:'neutral',level:0,laugh:false,laughLevel:1,
-  mouth:0,chuckle:0,talk:0,follow:0,tilt:0,phrase:0,lastOpen:0,enabled:true};
+  mouth:0,wide:0,shape:[1,0,0,0,0],said:0,speak:0,frown:0,gape:0,chuckle:0,talk:0,follow:0,tilt:0,phrase:0,lastOpen:0,enabled:true};
+// The panel's Mouth size. The voice program already multiplies `open` by it, so the overlay divides it
+// out again (up to 1) and scales the drawing instead.
+let mouthSize=1;
+const spoken=()=>Math.min(1,voice.open/Math.min(1,mouthSize));
 const expression={happy:0,hype:0,angry:0,surprised:0,brows:0,lift:0};
 let surpriseAt=-99,blinks=true;
 let selectedMood={mood:'neutral',level:0};
 const unit=n=>typeof n==='number'&&Number.isFinite(n)&&n>=0&&n<=1;
 buddy.mouth=(open,v)=>{
   if(!unit(open)||!Array.isArray(v)||v.length!==5||!v.every(unit)||Math.abs(v.reduce((a,b)=>a+b,0)-1)>.03)return;
-  voice.on=true;voice.open=open;voice.v=v.slice();if(open>.08){inp.last=now();if(voice.lastOpen<=.08)voice.phrase++;}voice.lastOpen=open;
+  voice.on=true;voice.open=open;voice.v=v.slice();const loud=spoken();if(loud>.08){inp.last=now();if(voice.lastOpen<=.08)voice.phrase++;}voice.lastOpen=loud;
 };
 buddy.voiceMood=(mood,level)=>{if(!character.moods.includes(mood)||!unit(level))return;if(mood==='surprised'&&voice.mood!=='surprised')surpriseAt=now();voice.on=true;voice.mood=mood;voice.level=level};
 buddy.laugh=(on,level=1)=>{if(typeof on!=='boolean'||!unit(level))return;voice.on=true;voice.laugh=on;voice.laughLevel=level;if(on)inp.last=now()};
@@ -453,9 +449,8 @@ const ease=(a,b,k,dt)=>a+(b-a)*(1-Math.exp(-k*dt));
 function frame(){requestAnimationFrame(frame);tick()}
 function tick(){
   const t=now(),dt=Math.min(.05,t-prev);prev=t;const B=buddies[who],ct=calm.matches?0:t;
-  if(V.faceRaise){B.glasses.position.y-=V.faceRaise;V.faceRaise=0}
   inp.heat=Math.max(0,inp.heat-dt*.28);
-  if(inp.click||hands.some(h=>h.k.userData.down)||voice.open>.08||voice.laugh)inp.last=t;const idle=t-inp.last;
+  if(inp.click||hands.some(h=>h.k.userData.down)||spoken()>.08||voice.laugh)inp.last=t;const idle=t-inp.last;
   const chosen=character.chooseMood({manual:mood,asleep:!!sleepAfter&&idle>sleepAfter,voice:voice.on,
     enabled:voice.enabled,mood:voice.mood,level:voice.level,heat:inp.heat}),m=chosen.mood,level=chosen.level;
   selectedMood=chosen;
@@ -463,7 +458,8 @@ function tick(){
   s.sad=ease(s.sad,m==='sad'?level:0,4,dt);s.sleep=ease(s.sleep,m==='sleep'?1:0,2.5,dt);
   for(const k of ['happy','angry','surprised'])expression[k]=settle(expression[k],m===k?level:0,dt);
   expression.hype=settle(expression.hype,voice.on&&voice.enabled&&voice.mood==='hype'&&m==='hype'?level:0,dt);
-  expression.lift=settle(expression.lift,Math.min(1,Math.max(voice.open,voice.laugh?voice.laughLevel:0,expression.happy,expression.hype,expression.angry,expression.surprised)*4)*.09,dt);
+  // a steady little lift of head and glasses while his mouth is in use, held between words so he never bobs
+  expression.lift=settle(expression.lift,poseFit.hold>0?1:0,dt,9);
   expression.brows=settle(expression.brows,(voice.on||['happy','angry','surprised'].includes(mood))&&m!=='neutral'&&m!=='sleep'?level:0,dt);
   const typing=t-inp.kt<.9&&t-inp.mt>.45,mousing=t-inp.mt<1.4;
   // keys
@@ -508,7 +504,7 @@ function tick(){
   // clumsy bits: glasses slide while typing, then get pushed back up
   oops*=Math.exp(-dt*2.6);mug.rotation.z=Math.sin(oops*18)*oops*.16;
   if(push>0){push-=dt;if(push<.45)slip=ease(slip,0,16,dt);}else if(slip>.55&&t-inp.kt>.55&&!hands[0].k.userData.down&&s.sleep<.3)push=.95;
-  const sl=Math.min(1,Math.max(slip,s.sleep*.8,s.sad*.3));B.glasses.position.y=ease(B.glasses.position.y,B.gy+expression.lift-sl*.09,14,dt);B.glasses.rotation.z=ease(B.glasses.rotation.z,-.03-sl*.08-oops*.08,14,dt);B.glasses.rotation.x=sl*.12;
+  const sl=Math.min(1,Math.max(slip,s.sleep*.8,s.sad*.3));B.glasses.position.y=ease(B.glasses.position.y,B.gy+expression.lift*.035-sl*.09,14,dt);B.glasses.rotation.z=ease(B.glasses.rotation.z,-.03-sl*.08-oops*.08,14,dt);B.glasses.rotation.x=sl*.12;
   cloud.visible=s.sad>.03;cloud.scale.setScalar(Math.max(.001,s.sad));cloud.position.set(B.g.position.x-1.25+Math.sin(ct)*.08,3.05,-.9);
   drops.forEach(d=>{const f=(ct*1.2+d.userData.o)%1;d.position.set(d.userData.x,-.35-f*1.1,0)});
   zs.forEach((z,i)=>{const f=(ct*.28+i/3)%1;z.visible=s.sleep>.5;z.position.set(1.35+f*.7+Math.sin(f*7)*.1,1.9+f*1.3,-.6);z.scale.setScalar(.18+f*.32);z.material.opacity=Math.min(1,f*5,(1-f)*3)});
@@ -518,54 +514,112 @@ function tick(){
   B.eyes.forEach((e,i)=>{const l=e.userData.lid,o=shut?.12:1-s.sad*.2;e.scale.y=ease(e.scale.y,l?(shut?.3:1):o,30,dt);
     e.rotation.z=(i?-1:1)*(s.sad*.12+(l?.34:0)-expression.happy*.34-expression.surprised*.34-expression.angry*.7);if(l){const drop=shut?-.2:s.hype>.35||oops>.35?.2:.03-s.sad*.045+Math.sin(ct*.7)*.012;l.position.y=ease(l.position.y,drop+(shut?0:-expression.angry*.1+expression.surprised*.2+expression.happy*.24),12,dt);l.visible=l.position.y<.17}});
   const face=s.hype>.4||oops>.35?'open':s.sad>.4?'frown':'smile';for(const k in B.m)B.m[k].visible=k===face;
-  animateVoice(B,t,dt,shut);
+  animateVoice(B,t,dt,shut,face);
   buddy.render()}
 function settle(a,b,dt,k=16){const n=ease(a,b,k,dt);return Math.abs(n-b)<.0001?b:n}
-function animateVoice(B,t,dt,shut){
-  const {happy,hype,angry,surprised,lift}=expression,still=calm.matches;
-  voice.mouth=settle(voice.mouth,voice.open,dt,50);
+// Mouth shapes in the mouth's own plane, measured from the smile's anchor: w half width, a sag of the
+// upper line below the corners (negative is a frown), h opening, c the height the drawing is centred on.
+const MOOD_MOUTHS={
+  happy:{w:.11,a:.065,h:.078,teeth:0,tongue:.8,grit:0},
+  surprised:{w:.085,a:-.055,h:.14,teeth:0,tongue:0,grit:0},
+  hype:{w:.14,a:.04,h:.125,teeth:1,tongue:1,grit:0},
+  angry:{w:.125,a:-.04,h:.092,teeth:1,tongue:0,grit:1},
+  laugh:{w:.145,a:.045,h:.13,teeth:1,tongue:1,grit:0},
+};
+function mouthShape(dt,face){
+  const {happy,hype,angry,surprised}=expression,laugh=voice.chuckle,raw=spoken();
+  // opening is prompt, so m, b and p close; width and vowel shape follow more slowly, so vowels flow
+  voice.mouth=settle(voice.mouth,raw,dt,50);
+  voice.wide=settle(voice.wide,raw,dt,13);
+  voice.shape=voice.shape.map((n,i)=>settle(n,voice.v[i],dt,14));
+  voice.said=raw>.08?.6:Math.max(0,voice.said-dt);
+  voice.speak=settle(voice.speak,voice.said>0?1:0,dt,10);
+  // while voice is on, the closed mouth is whichever face he would be wearing
+  voice.frown=settle(voice.frown,face==='frown'?1:0,dt,14);
+  voice.gape=settle(voice.gape,face==='open'?1:0,dt,14);
+  const talk=character.blendMouth(voice.mouth,voice.shape,mouthSize,voice.wide),open=Math.min(1,voice.mouth*2);
+  const m={w:.075+talk.width,a:.075+talk.sag,h:talk.height,teeth:talk.teeth,tongue:talk.tongue,grit:0,square:0,c:-.0375};
+  // A mood only bends the talking mouth's corners. Sad arches both lips, angry arches the upper one
+  // and squares the corners; closed, a full frown is exactly the sad face's arc.
+  const sad=voice.frown,speak=voice.speak,up=Math.max(happy,hype)*speak,cross=angry*speak,startled=surprised*speak;
+  const bend=(a,c,k)=>{m.a+=(a-m.a)*k;m.c+=(c-m.c)*k};
+  m.w+=sad*.015+up*.008+cross*.01;
+  m.a+=up*.015-startled*.04;
+  m.h=Math.max(m.h,startled*.045);
+  m.teeth=Math.max(m.teeth,cross,hype*speak*.8);
+  m.square=cross;
+  bend(-.03-.6*m.h,-.0375-.1*m.h,cross*.9);
+  bend(-.09+(.05-.8*m.h)*open,.045*(1-open)-(.0275+.4*m.h)*open,sad);
+  // between phrases the mood has its own mouth
+  const size=Math.sqrt(character.mouthScale(mouthSize)),quiet=1-speak;
+  const toward=(to,k)=>{if(k<=0)return;for(const n in to)m[n]+=(to[n]-m[n])*k};
+  const mood=(name,k)=>{const q=MOOD_MOUTHS[name],h=q.h*size;toward({...q,w:.075+(q.w-.075)*size,h,c:-.0375,square:q.grit},k)};
+  // the round face for keyboard hype and fumbles; a voice mood of hype has its own grin
+  toward({w:.095,a:-.1,h:.2,teeth:0,tongue:0,grit:0,square:0,c:-.05},voice.gape*quiet*(1-Math.min(1,hype*3)));
+  mood('happy',happy*quiet);mood('surprised',surprised*quiet);mood('hype',hype*quiet);mood('angry',angry*quiet);
+  mood('laugh',laugh);
+  return m;
+}
+const smooth=(a,b,n)=>{const k=Math.max(0,Math.min(1,(n-a)/(b-a)));return k*k*(3-2*k)};
+// Writes the mouth's triangles and returns how far its ink reaches above and below the anchor.
+function drawMouth(m){
+  const b=m.a+m.h,corner=m.c+b/2,open=Math.min(1,m.h/.05),round=1-.55*m.square,qTop=(.5+.4*open*Math.max(0,Math.min(1,m.a/.03)))*round,qLow=(.5+.08*open)*round;
+  // teeth and tongue grow out from under the lips, and only once there is room to read them
+  const teeth=m.teeth*smooth(.035,.072,m.h)*.062,tongue=Math.min(m.h*.65,m.tongue*smooth(.05,.11,m.h)*.075);
+  const xs=[],top=[],low=[];let high=-9,deep=9;
+  for(let i=0;i<=MN;i++){const u=-Math.cos(Math.PI*i/MN),s=Math.max(0,1-u*u);
+    xs[i]=m.w*u;top[i]=corner-m.a*s**qTop;low[i]=corner-b*s**qLow;high=Math.max(high,top[i]);deep=Math.min(deep,low[i])}
+  const fill=(mesh,from,to)=>{const p=mesh.geometry.attributes.position;for(let i=0;i<=MN;i++){p.setXYZ(i*2,xs[i],from(i),mesh.userData.z||0);p.setXYZ(i*2+1,xs[i],to(i),mesh.userData.z||0)}changed(mesh)};
+  const u=i=>Math.abs(xs[i])/m.w;
+  V.tongue.userData.z=.004;V.teeth.userData.z=.006;
+  fill(V.cavity,i=>top[i],i=>low[i]);
+  fill(V.tongue,i=>Math.min(top[i],low[i]+tongue*Math.max(0,1-(u(i)/.75)**2)**.6),i=>low[i]);
+  fill(V.teeth,i=>top[i],i=>{const full=top[i]-low[i],cut=teeth*Math.max(0,Math.min(1,(.95-u(i))*3));return top[i]-Math.min(full,cut+(full-cut)*m.grit)});
+  V.tongue.visible=tongue>.001;V.teeth.visible=teeth>.001||m.grit>.01;
+  const tube=(mesh,ys,radius,reach=1,z=0)=>{const p=mesh.geometry.attributes.position;
+    for(let i=0;i<=MN;i++){const a=Math.max(0,i-1),c=Math.min(MN,i+1),dx=(xs[c]-xs[a])*reach,dy=ys(c)-ys(a),len=Math.hypot(dx,dy)||1;
+      for(let k=0;k<MR;k++){const w=k/MR*Math.PI*2,n=Math.cos(w)*radius;p.setXYZ(i*MR+k,xs[i]*reach-dy/len*n,ys(i)+dx/len*n,z+Math.sin(w)*radius)}}
+    changed(mesh)};
+  tube(V.lips[0],i=>top[i],INKR);tube(V.lips[1],i=>low[i],INKR);
+  V.grit.visible=m.grit>.01;if(V.grit.visible)tube(V.grit,i=>(top[i]+low[i])/2,.007*m.grit,.9,.012);
+  V.corners.forEach((c,i)=>{c.position.set(i?m.w:-m.w,corner,0);c.scale.setScalar(Math.max(.001,smooth(0,.02,m.h)));c.visible=m.h>.001});
+  return {top:Math.max(high,corner)+INKR,bottom:Math.min(deep,corner)-INKR};
+}
+function changed(mesh){mesh.geometry.attributes.position.needsUpdate=true;mesh.geometry.boundingBox=null}
+function animateVoice(B,t,dt,shut,face){
+  const {happy,hype,angry,surprised}=expression,still=calm.matches;
   voice.chuckle=settle(voice.chuckle,voice.laugh?voice.laughLevel:0,dt);
-  const laugh=voice.chuckle,grinning=Math.max(happy,hype,laugh),speaking=voice.open>.08||voice.mouth>.08;
-  const opening=Math.max(voice.mouth,laugh*.95,hype*.9,surprised*.8,angry*.7,happy*.25);
-  voice.talk=settle(voice.talk,Math.max(voice.open,laugh),dt,22);
+  const laugh=voice.chuckle,shape=mouthShape(dt,face),felt=Math.max(happy,hype,angry,surprised,laugh);
+  voice.talk=settle(voice.talk,Math.max(spoken(),laugh),dt,22);
   voice.follow=settle(voice.follow,voice.talk,dt,7);
-  voice.tilt=settle(voice.tilt,voice.open>.08?Math.sin(voice.phrase*2.4)*.045:0,dt,6);
-  V.root.visible=opening>.001||expression.brows>.001;
-  const weights=speaking?voice.v:surprised>.01?[0,0,0,0,1]:[0,.25,0,.75,0];
-  const shape=character.blendMouth(opening,weights);
-  const grin=grinning>.02&&angry<.02&&surprised<.02,grit=angry>.02&&!speaking;
-  if(!speaking){
-    if(surprised>.01){shape.width=.17*Math.sqrt(surprised);shape.height=shape.width}
-    else if(grit){shape.width=.28*Math.sqrt(angry);shape.height=.07*Math.sqrt(angry)}
-    else if(grin){shape.width=.27*Math.sqrt(grinning);shape.height=Math.max(.065*happy,.19*Math.max(hype,laugh))/grinning*Math.sqrt(grinning)}
-  }
-  V.mouth.visible=speaking||Math.max(happy,hype,angry,surprised,laugh)>.0001;sizeVoiceMouth(Math.max(.001,shape.width),Math.max(.001,shape.height));
-  B.h.position.y=lift*4/3;
-  V.cavity.visible=!grin&&!grit;V.grin.visible=grin;V.grit.visible=grit;
-  V.teeth.visible=!grin&&!grit&&(shape.teeth>.12||angry>.1);
-  V.tongue.visible=!grit&&(grin||shape.tongue>.12&&surprised<.01);
+  voice.tilt=settle(voice.tilt,spoken()>.08?Math.sin(voice.phrase*2.4)*.045:0,dt,6);
+  // voice on, or a mood with a mouth of its own: this mouth stands in for all three of B.m
+  V.mouth.visible=voice.on||felt>.0001||voice.mouth>.0001;
+  V.engaged=voice.mouth>.001||voice.said>0||felt>.01;
+  V.root.visible=V.mouth.visible||expression.brows>.001;
+  B.h.position.y=expression.lift*.025;
   if(V.mouth.visible)for(const k in B.m)B.m[k].visible=false;
   V.brows.forEach((b,i)=>{const q=i?1:-1;b.visible=expression.brows>.01;
-    b.position.y=.36+lift+surprised*.23+s.sad*.035+happy*.025-angry*.065;
+    b.position.y=.36+surprised*.23+s.sad*.035+happy*.025-angry*.065;
     b.rotation.z=q*(angry*.48-s.sad*.40+surprised*.06);b.scale.y=.8+expression.brows*.4;
   });
   const happyArcs=happy>.6?(still||Math.sin(t*1.7)>-.65):happy>.2&&!still&&Math.sin(t*1.7)>.65;
-  V.arcs.forEach((a,i)=>{a.visible=laugh>.05||happyArcs&&!shut;a.position.y=.035+lift;
+  V.arcs.forEach((a,i)=>{a.visible=laugh>.05||happyArcs&&!shut;a.position.y=.035;
     a.scale.set(.85+Math.max(happy,laugh)*.15,.65+Math.max(happy,laugh)*.15,1);
-    const round=V.roundEyes[i];round.userData.active=surprised>.05;round.visible=round.userData.active&&!shut;round.position.y=.02+lift;
+    const round=V.roundEyes[i];round.userData.active=surprised>.05;round.visible=round.userData.active&&!shut;round.position.y=.02;
     round.scale.setScalar(.85+surprised*.15);round.userData.pupil.scale.setScalar(1.35-surprised*.6);
-    B.eyes[i].visible=!a.visible&&!round.visible;B.eyes[i].position.y=V.baseEyes[i].y+lift;
-    const lower=V.lowerLids[i];lower.visible=happy>.05&&!a.visible&&!shut;lower.position.y=-.14+lift+happy*.045;
+    B.eyes[i].visible=!a.visible&&!round.visible;B.eyes[i].position.y=V.baseEyes[i].y;
+    const lower=V.lowerLids[i];lower.visible=happy>.05&&!a.visible&&!shut;lower.position.y=-.14+happy*.045;
     lower.scale.y=happy;
   });
   fan.bags.forEach(b=>b.visible=Math.max(happy,hype,laugh,surprised)<.05);
-  B.underEyes.forEach((line,i)=>{line.visible=Math.max(happy,hype,laugh,surprised)<.05;line.position.y=V.baseUnderEyes[i].y+lift});
-  V.cheeks.forEach(c=>{c.visible=happy>.02||laugh>.02;c.scale.setScalar(Math.max(.001,Math.sqrt(Math.max(happy,laugh))));c.position.y=-.13+lift+happy*.04});
+  B.underEyes.forEach((line,i)=>{line.visible=Math.max(happy,hype,laugh,surprised)<.05;line.position.y=V.baseUnderEyes[i].y});
+  V.cheeks.forEach(c=>{c.visible=happy>.02||laugh>.02;c.scale.setScalar(Math.max(.001,Math.sqrt(Math.max(happy,laugh))));c.position.y=-.13+happy*.04});
   V.puff.visible=angry>.1;V.puff.scale.setScalar(Math.max(.001,Math.sqrt(angry)));
   V.puff.position.x=['lantern','nightcap'].includes(wearing)?1.98:1.55;
   V.steam.forEach((p,i)=>{const f=still?i/3:(t*.9+i/3)%1;p.position.set(f*.55,.12+f*.6,0);p.scale.setScalar(.6+f*.5)});
   if(!still){
-    B.h.rotation.x+=voice.talk*.10-voice.follow*.065-laugh*.14;
+    B.h.rotation.x+=voice.talk*.05-voice.follow*.035-laugh*.14;
     B.h.rotation.z+=voice.tilt+happy*Math.sin(t*1.8)*.025+angry*Math.sin(t*25)*.018;
     B.g.position.y+=laugh*Math.sin(t*Math.PI*10)*.045;
     B.g.position.x+=voice.follow*.035+happy*Math.sin(t*1.8-.3)*.015;
@@ -579,7 +633,7 @@ function animateVoice(B,t,dt,shut){
   C.ears.forEach((e,i)=>{e.rotation.z+=(i?1:-1)*angry*.45;e.rotation.x-=angry*.25});
   C.head.rotation.y=C.head.rotation.y*(1-surprised)+surprised*-.28;C.head.rotation.x-=surprised*.06;
   // the eased correction keeps releasing after the mouth hides, so the pose returns exactly to base
-  if(V.mouth.visible||poseFit.env||poseFit.pitch||poseFit.lift||poseFit.face||poseFit.hold)placeVoiceMouth(B,shape,dt);
+  if(V.mouth.visible||poseFit.env||poseFit.pitch||poseFit.lift||poseFit.hold)placeVoiceMouth(B,shape,dt);
 }
 // Project the actual triangles, including the vertex displacement used by the ink shader.
 function projectedGeometry(root,left=-Infinity,right=Infinity,force=false,front=false){
@@ -594,8 +648,9 @@ function projectedGeometry(root,left=-Infinity,right=Infinity,force=false,front=
         cached={points:new Float64Array(p.count*2),matrix:new Float64Array(16).fill(NaN),indices,front:Uint32Array.from(frontIndices)};V.projections.set(o,cached);
       }
       const m=V.meshClip.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse).multiply(o.matrixWorld).elements,points=cached.points;
-      let changed=false;for(let i=0;i<16;i++)if(cached.matrix[i]!==m[i]){changed=true;break}
+      let changed=cached.version!==p.version;for(let i=0;i<16;i++)if(cached.matrix[i]!==m[i]){changed=true;break}
       if(changed){
+        cached.version=p.version;
         let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;
         for(let i=0;i<p.count;i++){
           const x=p.getX(i)+(ink?n.getX(i)*ink:0),y=p.getY(i)+(ink?n.getY(i)*ink:0),z=p.getZ(i)+(ink?n.getZ(i)*ink:0);
@@ -627,70 +682,66 @@ function mouthGuards(B,mouth,envelope){
       add(projectedGeometry(V.arcs[i],left,right,true));
     }else add(projectedGeometry(V.roundEyes[i].visible?V.roundEyes[i]:V.arcs[i].visible?V.arcs[i]:B.eyes[i].children[0],left,right,true));
   }
-  return {bridge,eyes,collar};
+  const glasses=projectedGeometry(B.glasses,left,right,true);
+  return {bridge,eyes,glasses,collar};
 }
-function measureMouthBand(B,shape){
+// Where the drawn mouth may go, in the mouth's own units: `floor` keeps its ink above the sweater
+// collar, `ceiling` keeps skin between it and the glasses and eyes. The mouth must be at its anchor.
+function measureMouthBand(B,extent,used){
   B.g.updateMatrixWorld(true);cam.updateMatrixWorld(true);
-  const mouth=projectedGeometry(V.mouth),guards=mouthGuards(B,mouth,true),e=V.clip.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse).multiply(B.h.matrixWorld).elements;
-  const localY=(y,x,z)=>(e[1]*x+e[9]*z+e[13]-y*(e[3]*x+e[11]*z+e[15]))/(y*e[7]-e[5]);
-  const bottom=guards.collar.top+4/ren.domElement.height,top=Math.min(guards.bridge.bottom,guards.eyes.bottom)-4/ren.domElement.height;
-  let floor=-Infinity,ceiling=Infinity;
-  const width=Math.max(shape.width*1.10,shape.width+.018),edge=Math.max(shape.height*.10,.014);
-  for(const x of [-width,width])for(const z of [V.mouth.position.z,V.mouth.position.z+.09]){
-    if(Number.isFinite(bottom))floor=Math.max(floor,localY(bottom,x,z)+edge);
-    if(Number.isFinite(top))ceiling=Math.min(ceiling,localY(top,x,z)-edge);
-  }
-  return {floor,ceiling};
+  const mouth=projectedGeometry(V.mouth),guards=mouthGuards(B,mouth,true),h=B.h.matrixWorld;
+  const at=y=>V.point.set(0,y,B.D[2]*Math.sqrt(1-(y/B.D[1])**2)+.02).applyMatrix4(h).project(cam).y;
+  const slope=(at(MY+.05)-at(MY-.05))/.1,px=2/ren.domElement.height;
+  // a resting mouth takes no margin, so in a normal pose it sits exactly on the smile
+  const floor=guards.collar.top+(used?px:0),ceiling=Math.min(guards.glasses.bottom,guards.eyes.bottom)-3*px;
+  return {floor:Number.isFinite(floor)?extent.bottom+(floor-mouth.bottom)/slope:-9,
+    ceiling:Number.isFinite(ceiling)?extent.top+(ceiling-mouth.top)/slope:9};
 }
-function raiseVoiceFace(B,amount){
-  V.faceRaise+=amount;B.glasses.position.y+=amount;
-  for(const o of [...B.eyes,...B.underEyes,...V.roundEyes,...V.arcs,...V.lowerLids,...V.brows,...V.cheeks])o.position.y+=amount;
-}
-function sizeVoiceMouth(width,height){
-  V.mouth.scale.set(width,height,.22);
-  for(const mode of [V.grin,V.grit]){const rim=mode.children[0],edge=.014/height;
-    rim.scale.set(1+.018/width,1+edge,1);rim.position.y=-edge;
-  }
-}
-// Talking pose correction, eased. Priorities: the mouth never crosses the bridge, eyes or collar;
-// the head moves at most about 5 px a frame; the mouth shows promptly. The room the mouth needs is a
-// peak-hold envelope of its height, and the pitch, lift and face raise chase what that room needs,
-// with a speed cap. When the free band is too small for a readable mouth the mouth stays hidden
-// until the pose has made room, then grows in with its height and width scaled to the band. The
-// talking pose is held for HOLD seconds after the last open mouth, so only a phrase's first
-// syllable can wait. Hidden or released, the correction settles to exactly zero.
-const READABLE=.03,HOLD=1.5;
-const poseFit={env:0,pitch:0,lift:0,face:0,hold:0};
+// Talking pose correction, eased. The mouth first slides up the face to stay clear of the collar, so a
+// normal pose needs no head movement at all. Only when the head looks so far down that no readable mouth
+// fits does the head pitch back and lift, at most about 5 px a frame. The room it needs is a peak-hold
+// envelope of the mouth's height; the pose is held for HOLD seconds after the mouth was last in use, so
+// only a phrase's first syllable can wait. Hidden or released, the correction settles to exactly zero.
+const READABLE=.055,HOLD=1.5;
+const poseFit={env:0,pitch:0,lift:0,hold:0};
 const easeEnv=(a,b,dt)=>settle(a,b,dt,b>a?10:2.5);
 // The pose eases toward its target (about .15 s), with a speed cap. It lands exactly on the target.
-const chase=(a,b,dt,rate)=>{const v=Math.max(-rate,Math.min(rate,(b-a)*6.67)),n=a+v*dt;return (b-a)*(b-n)<=0||Math.abs(n-b)<.0001?b:n};
+const chase=(a,b,dt,rate,k=6.67)=>{const v=Math.max(-rate,Math.min(rate,(b-a)*k)),n=a+v*dt;return (b-a)*(b-n)<=0||Math.abs(n-b)<.0001?b:n};
 function placeVoiceMouth(B,shape,dt){
-  const f=poseFit,rot=B.h.rotation.x,baseY=B.h.position.y;let faceNow=0;
+  let extent=drawMouth(shape);
+  const f=poseFit,rot=B.h.rotation.x,baseY=B.h.position.y,used=V.mouth.visible&&V.engaged;
   // the head starts each frame at its base pose; apply the eased correction on top of it
-  const pose=next=>{B.h.rotation.x=rot+next.pitch*Math.min(0,-.16-rot);B.h.position.y=baseY+next.lift;raiseVoiceFace(B,next.face-faceNow);faceNow=next.face};
-  const open=shape.height>.02;
-  f.hold=open?HOLD:Math.max(0,f.hold-dt);
-  // after the last open mouth the talking pose is held, not released, until HOLD has passed
-  const frozen=!open&&f.hold>0;
+  const pose=next=>{B.h.rotation.x=rot+next.pitch*Math.min(0,-.16-rot);B.h.position.y=baseY+next.lift};
+  const anchor=y=>{stick(V.mouth,0,y,B.D,.02)};
+  anchor(MY);V.mouth.scale.set(1,1,1);
+  f.hold=used?HOLD:Math.max(0,f.hold-dt);
   pose(f);
-  if(!frozen){
-    f.env=easeEnv(f.env,shape.height,dt);
-    const room=V.mouth.visible?measureMouthBand(B,{width:shape.width,height:f.env}):null;
-    const short=room?Math.max(0,2*f.env-room.ceiling+room.floor):0;
-    // a negative band needs a faster rise, about 3.5 px a frame at most, so the mouth shows within 130 ms
-    const tight=!!room&&room.ceiling-room.floor<0,liftRate=tight?1:.6,pitchRate=tight?4:2;
-    // pitch engages in proportion to the shortage, so it never steps; lift and face add the rest
-    const want=short>0?{pitch:Math.min(1,short*12),lift:Math.min(.2,f.lift+short*.75),face:Math.min(.12,f.face+short*.35)}:{pitch:0,lift:0,face:0};
-    f.pitch=chase(f.pitch,want.pitch,dt,pitchRate);f.lift=chase(f.lift,want.lift,dt,liftRate);f.face=chase(f.face,want.face,dt,.4);
+  // after the mouth was last used the talking pose is held, not released, until HOLD has passed
+  if(used||!f.hold){
+    const height=used?extent.top-extent.bottom:0;
+    f.env=easeEnv(f.env,height,dt);
+    // How far the pitch and lift move the mouth clear of the collar is known, so the shortage is judged as
+    // if there were no correction: the target then does not chase its own effect.
+    const tilt=Math.max(0,rot+.16)*1.1;
+    let short=0,tight=false;
+    if(used){const band=measureMouthBand(B,extent,true),space=band.ceiling-band.floor;tight=space<1.6*READABLE;if(space<READABLE)f.env=Math.max(f.env,height);short=Math.max(0,f.env-space+f.lift+f.pitch*tilt)}
+    // pitch engages in proportion to the shortage, so it never steps; lift adds the rest
+    const pitch=Math.min(1,short*12),want={pitch,lift:Math.max(0,Math.min(.2,short-pitch*tilt))};
+    f.pitch=chase(f.pitch,want.pitch,dt,tight?6:2,tight?14:6.67);f.lift=chase(f.lift,want.lift,dt,tight?1.7:.6,tight?14:6.67);
     pose(f);
   }
-  if(!V.mouth.visible){V.mouth.position.y=-.26-shape.height;return}
-  const band=measureMouthBand(B,shape),free=band.ceiling-band.floor;
-  if(free<2*READABLE){V.mouth.visible=false;V.mouth.position.y=-.26-shape.height;return} // hidden until there is room
-  // fit the mouth into the room it has, scaling width with height so it grows in, never crossing
-  const h=Math.min(shape.height,free/2),w=shape.height>0?shape.width*h/shape.height:0;
-  V.mouth.position.y=Math.max(band.floor,Math.min(-.26-h,band.ceiling-2*h));
-  sizeVoiceMouth(Math.max(.001,w),Math.max(.001,h));
+  if(!V.mouth.visible)return;
+  const band=measureMouthBand(B,extent,used),space=band.ceiling-band.floor;
+  // hidden until there is room for a readable mouth; a resting one is left to the collar, like the smile
+  if(used&&space<READABLE){V.mouth.visible=false;return}
+  // short of room, it opens less, keeping its width and ink; only past that does the drawing shrink
+  const over=extent.top-extent.bottom-space;
+  if(used&&over>0){
+    // a frown's arch is part of its height, so arch and opening give way together
+    const arch=shape.a<0,k=Math.max(0,1-over/(extent.top-extent.bottom-2*INKR));
+    extent=drawMouth({...shape,h:arch?shape.h*k:Math.max(0,shape.h-over),a:arch?shape.a*k:shape.a})}
+  const fit=character.placeMouth(extent.bottom,extent.top,band.floor,band.ceiling);
+  anchor(MY+fit.shift);if(used)V.mouth.scale.set(fit.scale,fit.scale,1);
 }
 // ---- desktop app bridge. Protocol: docs/SPEC.md
 const blocks=allKeys; // index = block id, in the order the put() calls create them
@@ -699,7 +750,7 @@ buddy.block=(id,d)=>{const k=blocks[id];if(!k)return;const u=k.userData;if(d){in
 let tracking=false,ambient='rest',sleepAfter=STREAM?0:9,sens=1;
 // with tracking off, 'pretend' types and flicks on its own; any tracking switch stops it
 function applyAmbient(){setDemo(!tracking&&ambient==='pretend')}
-buddy.apply=c=>{if(c.colors!==undefined)palette=c.colors||{};if(c.wear)setWear(c.wear);if(c.mood)setMood(c.mood);if(c.scene)setScene(c.scene);
+buddy.apply=c=>{if(c.voiceMouth>0)mouthSize=c.voiceMouth;if(c.colors!==undefined)palette=c.colors||{};if(c.wear)setWear(c.wear);if(c.mood)setMood(c.mood);if(c.scene)setScene(c.scene);
   if(c.voiceMood!==undefined)voice.enabled=!!c.voiceMood;
   if(c.sleepAfter!==undefined)sleepAfter=c.sleepAfter;if(c.sensitivity!==undefined)sens=c.sensitivity;if(c.ambient)ambient=c.ambient;applyAmbient();
   if(c.show){Object.assign(show,c.show);paint();parts();fit()}if(c.slant!==undefined){slant.value=c.slant;turn()}dye()};
@@ -707,14 +758,14 @@ buddy.release=release;
 buddy.render=()=>ren.render(scene,cam);
 buddy.mouthCheck=()=>{
   scene.updateMatrixWorld(true);cam.updateMatrixWorld(true);
-  const visible=V.root.visible&&V.mouth.visible;
+  const visible=V.root.visible&&V.mouth.visible&&V.engaged;
   if(!visible)return {visible:false,violations:[]};
   const mouth=projectedGeometry(V.mouth),guards=mouthGuards(buddies.mope,mouth,false),violations=[];
-  const clearance={bridge:guards.bridge.bottom-mouth.top,eyes:guards.eyes.bottom-mouth.top,collar:mouth.bottom-guards.collar.top};
-  for(const name of ['bridge','eyes','collar'])if(clearance[name]<-1e-7)violations.push(name);
+  const clearance={bridge:guards.bridge.bottom-mouth.top,eyes:guards.eyes.bottom-mouth.top,glasses:guards.glasses.bottom-mouth.top,collar:mouth.bottom-guards.collar.top};
+  for(const name of ['bridge','eyes','glasses','collar'])if(clearance[name]<-1e-7)violations.push(name);
   return {visible,mouth,guards,clearance,violations,
     pixels:{width:(mouth.right-mouth.left)*ren.domElement.width/2,height:(mouth.top-mouth.bottom)*ren.domElement.height/2},
-    method:'Projected triangles and ink, clipped to the actual mouth width; visible front collar, bridge and active eyes.'};
+    method:'Projected triangles and ink, clipped to the actual mouth width; visible front collar, glasses and active eyes.'};
 };
 // Local rendering tools use the same scene and camera as OBS, without a second character model.
 buddy.picture=()=>{
@@ -734,7 +785,7 @@ buddy.picture=()=>{
     for(let i=0;i<a.count;i+=6){const box=new T.Box3();for(let j=i;j<Math.min(i+6,a.count);j++)box.expandByPoint(new T.Vector3().fromBufferAttribute(p,a.getX(j)).applyMatrix4(o.matrixWorld));frame.push(project(box))}
   }});
   const collar=bounds(fan.M.children[1]),hood=wearing==='hoodie'?bounds(hats.hoodie):null;
-  const features={mouth:V.root.visible&&V.mouth.visible?bounds(V.mouth):null,brows:V.brows.filter(b=>V.root.visible&&b.visible).map(bounds)};
+  const features={mouth:V.root.visible&&V.mouth.visible&&V.engaged?bounds(V.mouth):null,brows:V.brows.filter(b=>V.root.visible&&b.visible).map(bounds)};
   const overlaps=(a,b)=>a.x<b.right&&a.right>b.x&&a.y<b.bottom&&a.bottom>b.y;
   const checks=[];for(const [name,list] of [['mouth',[features.mouth].filter(Boolean)],['brows',features.brows]])for(const rect of list){
     checks.push({feature:name,obstacle:'glasses frame',overlap:frame.some(b=>overlaps(rect,b))});
@@ -743,7 +794,7 @@ buddy.picture=()=>{
   }
   const body=worldBounds(B.g);for(const hand of B.hands)if(hand.visible)body.union(worldBounds(hand));
   return {image:ren.domElement.toDataURL('image/png'),face,body:project(body),features,
-    checks,mouthSafety:buddy.mouthCheck(),checkMethod:'Coarse art bounds (the hood includes its opening). mouthSafety checks projected bridge, eyes and front collar; lower-rim overlap is permitted.',
+    checks,mouthSafety:buddy.mouthCheck(),checkMethod:'Coarse art bounds (the hood includes its opening). mouthSafety checks projected glasses, eyes and front collar; lower-rim overlap is permitted.',
     colors:{brow:V.brows[0].children[1].material.color.getHexString(),cheek:V.cheeks[0].material.color.getHexString()},
     pose:{mouth:voice.mouth,mood:voice.mood,level:voice.level,laugh:voice.chuckle,selected:selectedMood,sleep:s.sleep,
       headY:B.h.position.y,headRoll:B.h.rotation.z,bodyX:B.g.position.x,
