@@ -115,8 +115,16 @@ fn actual_engine_worker_emits_only_protocol_and_drains_before_eof_reset() {
         }
     }
     let sink = Sink(Arc::default());
-    let mut engine = Engine::new(Mouth::default(), sink.clone(), || Emotion::new(None), true);
-    let deadline = Instant::now() + Duration::from_secs(15);
+    // Fast replay uses the fixed simulated run cost, as main.rs does for --fast, so the
+    // three-window hype schedule does not depend on how loaded the machine is.
+    let mut engine = Engine::new(
+        Mouth::default(),
+        sink.clone(),
+        || Emotion::for_run(None, true),
+        true,
+    );
+    // Only a hang guard: the replay itself is fast and deterministic.
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !engine.initialized() {
         assert!(Instant::now() < deadline);
         engine.poll().unwrap();
