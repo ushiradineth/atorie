@@ -210,10 +210,16 @@ trained classifier. They show what the features hold, not what we ship: section 
 - **Language:** only English was tested. Outside the five supported languages, expect the prosody part to carry it.
 
 ### Cost
-SenseVoice through `rten`, 3 s window: 180 ms on one thread, 108 ms on two, peak memory 325 MB. Once a second is about
-18% of one M2 core. **Windows CPU cost is unverified.** Protect the game regardless:
+SenseVoice through `rten`, 3 s window: 180 ms on one thread, 108 ms on two, peak memory 325 MB. **Windows CPU cost is
+unverified.** Protect the game regardless:
 - one below-normal-priority thread, only when the last 3 s holds at least 1.2 s of speech
-- if a run takes over 200 ms, wait longer between runs, so it never uses more than 20% of one core
+- analysis runs on an audio-time schedule, never on the audio path. After a run that cost `c`, the next may start `5c`
+  after the previous start, and never sooner than 1 s. At about 200 ms that is one run a second (20% of a core); on a
+  slow PC at about 500 ms, one run every 2.5 s
+- processing a block never sleeps: blocks keep flowing and skipped windows cost nothing, so the mouth and the audio
+  queue are never held up. Only the moods update more slowly
+- the schedule uses each run's measured wall time, and evaluation replays use a fixed cost (200 or 500 ms), so the
+  cadence is the same on every machine
 
 ### Privacy rule for this model
 SenseVoice is a speech-to-text model, so its output contains the words spoken. Read only output rows 1 (emotion) and
@@ -247,7 +253,7 @@ listed microphones and loaded the SenseVoice file. No flake change was needed. T
 
 **Moods:** `neutral`, `happy`, `hype`, `angry`, `sad`, `surprised`. Laugh is a separate short signal on top of the mood.
 
-### Step 1: features, once per second over the last 3 s
+### Step 1: features, over the newest 3 s, on the schedule in Cost
 Pitch: 40 ms window, 10 ms hop, normalised autocorrelation, 70 to 400 Hz. Use frames with a peak above .5 and a level within 25 dB of the window's 90th percentile.
 
 | Name | Value | `floor` |
@@ -255,13 +261,17 @@ Pitch: 40 ms window, 10 ms hop, normalised autocorrelation, 70 to 400 Hz. Use fr
 | `loud` | mean level, dB | 1 |
 | `pitch` | median pitch, semitones | .5 |
 | `high` | 90th percentile pitch, semitones | .5 |
-| `H` `S` `A` `N` `U` | `ln(p + 0.0001)` for HAPPY, SAD, ANGRY, NEUTRAL, SURPRISED | .5 |
+| `H` `S` `A` `N` `U` | `ln(p + 0.0001)` for HAPPY, SAD, ANGRY, NEUTRAL, SURPRISED | 1 for H, S, A, U; .5 for N |
 
 `p` is the softmax over the whole of SenseVoice output row 1, **not** renormalised over the emotions. FEARFUL, DISGUSTED and EMO_UNKNOWN are ignored:
 they cause no mood and enter no formula.
 
 Each becomes a z-score: `z = (value - mean) / max(sd, floor)`. Mean and sd are the speaker's earlier windows, speech only, 3-minute half-life, excluding the
 current one. Fewer than 5 earlier windows and no saved profile: report neutral. Below, every name means its z-score.
+
+**Floors changed after measurement.** The first draft used .5 for every emotion. On neutral ARCTIC reading, every speaker's ordinary
+fluctuation in `H`, `S`, `A` and `U` then crossed the thresholds: 4.8 mood changes a minute on the four reporting speakers. A floor of 1 for those four
+(3.3 a minute) and the absolute floors below (1.8) bring it under 2. The floors also apply to calibration profiles.
 
 ### Step 2: arousal and valence
 
@@ -279,6 +289,15 @@ The rules use these unclamped. Only the `mood` message clamps them to -1..1. All
 
 ### Step 3a: rules with the model
 Divide every number in this table by `voiceSense`. If several rows pass, take the largest margin over the row's first number.
+
+**Absolute floors (added).** A relative rule alone also fires when the emotion's own probability is tiny, because z-scores are relative to
+the speaker. So in model mode each mood also needs the smoothed raw probability of its emotion (the same smoothing as the z-scores, on
+`p` from row 1) to be at least: happy and hype .04, sad .1, angry .03, surprised .04. Leaving uses half of each floor, like the z thresholds.
+These floors are not divided by `voiceSense`, so sensitivity changes only the relative rules.
+They were chosen from the neutral ARCTIC reading and the CREMA-D and MELD clips of the tuning speakers. The reporting speakers in section 8 were visible when the final set was picked, so their numbers are optimistic.
+Alone they keep the stream just under 2 a minute on the reporting speakers, but one tuning speaker reaches 2.3. The sd floors above make that 2.0.
+
+Two-window guards are unchanged for angry and sad. A two-window guard for happy and hype was tried and did not reduce changes, so it is not shipped.
 
 | Mood | Condition | Extra guard |
 |---|---|---|
@@ -299,6 +318,20 @@ Divide every number in this table by `voiceSense`. If several rows pass, take th
 - **Basic hype means "excited", not "happy".** On acted speech 65% of its triggers were anger. So shouting in anger makes Mope hype.
   Accept that and say so in the panel, or let the streamer turn hype off.
 - **Surprised was dropped from basic.** Requiring loudness and high pitch both above 1.5 caught 0% of surprised clips.
+- **Basic hype needs three windows in a row (added).** A single window above the threshold does not enter hype. Leaving is still one window. Two windows gave 2.7 changes a minute on one report speaker at normal cost; three gave .7 there and .7 on the tune speakers (section 8).
+  On neutral reading, report speakers, normal cost, basic changes average 2.6 a minute with one window, 1.0 with two and
+  .3 with three. Clip-level scores are unchanged, since they do not use streaming guards.
+- **Model-mode changes tried for the 2-a-minute target, not shipped (section 8).** Simulated 200 ms, tune speakers, mean
+  changes a minute: shipped 1.67; a 6 s hold, set as `Tune.hold`, 1.56 (report mean 1.83, and the hold also applies to
+  basic). Acted balanced is unchanged by hold, because clip scores do not use the streaming rules. The shipped rules
+  already meet the tune criterion of 1.7, so the simplest option ships. The 6 s hold is available if the owner wants
+  more margin; the user can also raise Hold in the panel.
+- **A neutral gap was tried and removed.** A 5 s neutral gap before a new mood did not change any speaker's count, so it
+  was dropped. The transition log of the shipped rules at 200 ms, all seven ARCTIC speakers, explains why: nearly all
+  changes are neutral to happy and back to neutral, and episodes are 70 to 110 s apart, far longer than 5 s. The only
+  direct switches are one hype to happy each on clb, jmk and rms. Every speaker leaves neutral 11 to 16 s after a cold
+  start, soon after the 5-window baseline becomes usable. Most later episodes recur about one source loop later: each
+  report speaker has only 74 to 82 s of unique speech (jmk 82, ksp 81, rms 76, slt 74), looped to 180 s.
 
 ### What these rules score
 One decision per clip, unseen speakers, running averages, mean of 10 random clip orders. Fear and disgust clips were left out.
@@ -308,6 +341,8 @@ Balanced accuracy counts happy and hype as one class.
 |---|---|---|---|---|
 | **Acted, step 3a** | **.50** (chance .25) | 39% | 68% | 94% |
 | **Conversational, step 3a** | **.35** (chance .20) | 37% | 36% | 72% |
+| **Shipped, acted, report speakers** | **.452** (chance .25) | 22% | 90% | 98% |
+| **Shipped, conversational, report speakers** | **.34** (chance .20) | 29% | 46% | 81% |
 | Acted, plain rule | .59 | 60% | 65% | 84% |
 | Conversational, plain rule | .38 | 57% | 30% | 53% |
 
@@ -319,10 +354,14 @@ Balanced accuracy counts happy and hype as one class.
 - Not measured: 3 s sliding windows, the smoothing and two-window guards below, and saved profiles.
 
 **Stability:**
-- Smooth each z-score once per second: `s += 0.487 * (z - s)`, which is a 1.5 s time constant. The first value is taken as is. Arousal, valence, rules and
-  `level` all use the smoothed values. With under 1.2 s of speech in the window there is no new z-score, so the last ones stay.
+- Smooth each z-score and probability at each analysed window: `s += (1 - exp(-dt / 1.5)) * (z - s)`, where `dt` is the
+  audio time since the previous analysed window. That is a 1.5 s time constant whatever the cadence (about .49 at one
+  window a second). The first value is taken as is. Arousal, valence, rules and `level` all use the smoothed values. With
+  under 1.2 s of speech in the window there is no new z-score, so the last ones stay.
+- "Two windows in a row" means two consecutive analysed windows, not two seconds.
 - Enter at the threshold `E` in the tables. Leave when any of the mood's conditions falls to half of its number.
 - Hold a mood for at least `voiceHold` (4 s). A rival's margin must be .4 larger. Laugh and surprised may interrupt.
+- Laugh stays on until the next analysed window plus 1 s, so it does not switch off between runs 1.5 to 3 s apart.
 - Silence is the time since the gate was last open. At 10 s the mood becomes neutral, even during a hold.
 
 **`level`, how strongly the mood shows.** One helper, where `E` is the enter threshold from the table:
@@ -341,7 +380,7 @@ Balanced accuracy counts happy and hype as one class.
 | basic | hype | `part(prosodyArousal, 1) * fade` |
 | both | neutral | 0 |
 
-- Recompute it every second from the current smoothed values, also during a hold. A held mood can therefore fade to 0 before it is replaced.
+- Recompute it at each output from the current smoothed values, also during a hold. A held mood can therefore fade to 0 before it is replaced.
 - `voiceSense` acts only through `e(E)`; do not multiply by it again. Round to two decimals only when sending.
 - On the test clips, unsmoothed, the median level on entry was .76 to .99 acted and .66 to .98 conversational, so 1 is common.
 
@@ -517,22 +556,23 @@ No person needed. `cargo test` uses small committed clips; the larger sets run f
 | Keyboard and mouse: mouth open | <= 2% of time | 0% |
 | Breath: mouth open | <= 6% | 3% |
 | Onset, analysis only | 42-clip protocol: median <= 50 ms, p90 <= 80 ms | Prototype: 32, 68. T3: 46.0 / 72.5 ms (n=19); continuous stream: 50.8 / 81.6 ms (n=76, report only). Owner raised median limit from 45 ms: 1 ms is within the noise of 19 onsets; estimated full path 5 + 3 + 46 = 54 ms, inside the 80 ms goal |
-| Laughter clips flagged | >= 70% | 80% |
-| Laughter on speech clips | <= 2% | 0 to 0.4% |
-| Step 3a on acted clips: balanced accuracy | >= .45 | .50 |
-| Step 3a on acted clips: neutral stays neutral | >= .88 | .94 |
-| Step 3a on conversational clips | report it, do not gate on it | .35 |
+| Laughter clips flagged | >= 70% | 73% (22 of 30 ESC laughing clips, streamed through `laughter_stream`, normal cost); keyboard 0 of 30, mouse 0 of 30, breathing 0 of 30, coughing 1 of 30 |
+| Laughter on speech clips | <= 2% | 0% (CREMA-D and MELD clips, report and tune speakers) |
+| Step 3a on acted clips: balanced accuracy | >= .45 | .452 report speakers (.495 tune) |
+| Step 3a on acted clips: neutral stays neutral | >= .88 | .98 report speakers |
+| Step 3a on conversational clips | report it, do not gate on it | balanced .34, precision when named .46, neutral stays .81 (report speakers) |
 | Basic on acted clips: hype on angry or happy clips | >= 20% | 28% |
-| Basic on acted clips: hype on neutral or sad clips | <= 3% | 0% |
-| Basic on conversational clips: hype on neutral clips | <= 10% | 4% |
+| Basic on acted clips: hype on neutral or sad clips | <= 3% | .1% report speakers |
+| Basic on conversational clips: hype on neutral clips | <= 10% | 6% report speakers (4% tune) |
 | Basic: moods other than neutral and hype, any `laugh`, or valence not 0 | none | by design |
-| Formulas in section 5, steps 1 to 3 | fixed z-score inputs give hand-worked answers | not measured |
-| `level`, hand-worked | the examples below, to two decimals | worked by hand |
+| Formulas in section 5, steps 1 to 3 | fixed z-score inputs give hand-worked answers | unit tests `formulas_unclamped`, `sensitivity_divides_thresholds_once` pass |
+| `level`, hand-worked | the examples below, to two decimals | unit test `level_examples` passes |
 | Socket closes during a mood, an open mouth and a laugh | overlay returns to the voice-off picture without a `hush`; keys released | not measured |
 | Snapshot on connect | exactly the frames and order in section 6, for both roles, voice on and off | not measured |
-| Mood changes on 10 minutes of neutral reading | <= 2 a minute | not measured |
-| Any mood after silence | neutral within 12 s | not measured |
-| Emotion thread | <= 20% of one core | 18% on M2 |
+| Mood changes on neutral reading, live, real time, 3 minutes per report speaker. **Original target: 2 a minute.** Gate: **relaxed** to a regression guard, mean over the four report speakers <= 2.5 a minute and no speaker above 3. Owner decision: keep the current rules, about 2 a minute on calm reading; a streamer who wants him calmer raises Hold in the panel | **Measured model means: 2.17 (fails the original target; my run 1), 1.83 (my run 2), 1.92 (manager's run). Model per speaker, run 2: jmk 1.67, ksp 1.67, rms 2.00, slt 2.00.** Basic: 0 to .67 per speaker, mean .33. Simulated 200 ms, report speakers: model max 2.33; tune mean 1.67. **Caveat:** each report speaker has only 74 to 82 s of unique speech, looped to 180 s, so later episodes repeat earlier audio and the three minutes are not independent. Three minutes resolves .33 a minute, so a per-speaker gate near 2 measures jitter, not calm |
+| Any mood after silence | neutral within 12 s | 10.0 s in both modes, after real speech |
+| Emotion thread, live, real time | <= 20% of one core, per instance | **19.0% model, 0.5% basic**, measured with four instances in real time, M2 Pro, release. Model runs took 250 to 300 ms of wall time, one run per 1 to 1.5 s. Windows CPU cost still unverified |
+| Live path with a slow model: no drops, no gaps, bounded lag, budget | 0 dropped, 0 gaps, lag < 1 s, <= 20% | Committed test `live_pace_with_a_slow_model_drops_nothing_and_keeps_the_budget` (250 ms classifier, 6 s paced): passes. Paced reading worst lag .3 s; blocks are queued on the worker thread, so the lag is the analysis time in the single-thread test |
 | Voice off: screenshots | pixel-identical to baseline | not measured |
 
 `level` examples. Values are after smoothing, and silence is 0 s unless stated:
