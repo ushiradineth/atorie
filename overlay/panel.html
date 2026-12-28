@@ -192,11 +192,11 @@ const BASIC_ONLY_HYPE = ['happy', 'angry', 'sad', 'surprised', 'laugh']; // basi
 // source faults: the child stays up but sends no audio, so the level and the mouth stop
 const SOURCE_FAULTS = ['no_mic', 'lost', 'busy', 'denied'];
 const FAULT_TEXT = {
-  no_mic: 'No microphone was found. Plug one in or pick another above. Mope keeps looking while voice is on.',
-  lost: 'The microphone stopped or was unplugged. Mope keeps trying. Check the cable, or pick the microphone again above.',
+  no_mic: 'No microphone was found. Plug one in or pick another in the Microphone list below. Mope keeps looking while voice is on.',
+  lost: 'The microphone stopped or was unplugged. Mope keeps trying while voice is on. Check the cable, or pick the microphone again in the list below.',
   busy: 'Another program has the microphone in exclusive mode. Close it, or turn off exclusive mode for this microphone in Windows sound settings.',
   denied: 'Windows will not give Mope the microphone. Allow desktop apps under Settings > Privacy & security > Microphone. Mope keeps trying while voice is on.',
-  silent: 'The microphone is open but no sound comes in. Check it is not muted and that it is the one picked above.',
+  silent: 'The microphone is open but no sound comes in. Check it is not muted and that it is the one picked in the list below.',
   model_bad: 'The voice pack could not be read, so Mope uses basic mode. Put a good copy of sensevoice-small.int8.onnx next to mope-voice.exe, or delete it.',
 };
 // calibration steps in the order the app runs them (section 2 of the voice plan)
@@ -278,7 +278,12 @@ function connect() {
     }
     else if (m.t === 'ready') { voice.mode = m.emotion; renderVoice(); }
     else if (m.t === 'mics') onMics(m);
-    else if (m.t === 'voiceprofile') { voice.saved = !!m.saved; renderCalib(); }
+    else if (m.t === 'voiceprofile') {
+      voice.saved = !!m.saved;
+      // a reset (from this panel or another) makes an old "saved" note untrue
+      if (!voice.saved && voice.calibEnd.startsWith('Calibration saved')) voice.calibEnd = '';
+      renderCalib();
+    }
     else if (m.t === 'error') {
       say(m.message, true);
       voice.pending = false;

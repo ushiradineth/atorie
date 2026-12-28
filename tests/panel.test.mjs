@@ -326,18 +326,21 @@ describe('panel voice section', { concurrency: false }, () => {
     assert.equal(await page.evaluate(`document.querySelectorAll('#calib-steps li').length`), 7);
     await until('saved note', `${text('calib-note')}.startsWith('Calibration saved')`);
 
-    // a failed run keeps the old calibration and says so
+    // reset straight after a save: the old "saved" note must go too, not just the saved line
+    await clickIn('calib-reset');
+    await waitSent({ t: 'calibrate', op: 'reset' });
+    await until('reset clears the saved calibration', `${text('calib-saved')}.startsWith('No calibration saved')`);
+    await sleep(50);
+    assert.equal(await page.evaluate(`${text('calib-note')}.includes('Calibration saved')`), false, 'the note still says the calibration is saved after reset');
+
+    // a failed run, with nothing saved, says so
     mock.command('calibfail on');
     await sleep(100);
     await clickIn('calib-start');
     await until('failure shown', `${text('calib-note')}.startsWith('Calibration failed')`, 8000);
     mock.command('calibfail off');
     await sleep(100);
-    assert.equal(await page.evaluate(`${text('calib-saved')}.includes('saved and in use')`), true, 'a failed run removed the saved calibration');
-
-    await clickIn('calib-reset');
-    await waitSent({ t: 'calibrate', op: 'reset' });
-    await until('reset clears the saved calibration', `${text('calib-saved')}.startsWith('No calibration saved')`);
+    assert.equal(await page.evaluate(`${text('calib-saved')}.startsWith('No calibration saved')`), true, 'a failed run saved a calibration');
   });
 
   test('a second panel that starts calibration replaces a run that is saving', async () => {
@@ -377,6 +380,8 @@ describe('panel voice section', { concurrency: false }, () => {
       await until(`${code}: its own message`, `${text('voice-fault')}.includes(${JSON.stringify(phrase)})`);
       const message = await page.evaluate(text('voice-fault'));
       assert.ok(!message.includes(code), `${code} message shows the raw code`);
+      // the picker is below this box, so a fault must not point up at it
+      assert.ok(!/\babove\b/.test(message), `${code} message says above, but the picker is below`);
       for (const [other, otherPhrase] of Object.entries(phrases)) {
         if (other !== code) assert.ok(!message.includes(otherPhrase), `${code} shows ${other}'s message`);
       }
