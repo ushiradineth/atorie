@@ -210,10 +210,16 @@ trained classifier. They show what the features hold, not what we ship: section 
 - **Language:** only English was tested. Outside the five supported languages, expect the prosody part to carry it.
 
 ### Cost
-SenseVoice through `rten`, 3 s window: 180 ms on one thread, 108 ms on two, peak memory 325 MB. Once a second is about
-18% of one M2 core. **Windows CPU cost is unverified.** Protect the game regardless:
+SenseVoice through `rten`, 3 s window: 180 ms on one thread, 108 ms on two, peak memory 325 MB. **Windows CPU cost is
+unverified.** Protect the game regardless:
 - one below-normal-priority thread, only when the last 3 s holds at least 1.2 s of speech
-- if a run takes over 200 ms, wait longer between runs, so it never uses more than 20% of one core
+- analysis runs on an audio-time schedule, never on the audio path. After a run that cost `c`, the next may start `5c`
+  after the previous start, and never sooner than 1 s. At about 200 ms that is one run a second (20% of a core); on a
+  slow PC at about 500 ms, one run every 2.5 s
+- processing a block never sleeps: blocks keep flowing and skipped windows cost nothing, so the mouth and the audio
+  queue are never held up. Only the moods update more slowly
+- the schedule uses each run's measured wall time, and evaluation replays use a fixed cost (200 or 500 ms), so the
+  cadence is the same on every machine
 
 ### Privacy rule for this model
 SenseVoice is a speech-to-text model, so its output contains the words spoken. Read only output rows 1 (emotion) and
@@ -247,7 +253,7 @@ listed microphones and loaded the SenseVoice file. No flake change was needed. T
 
 **Moods:** `neutral`, `happy`, `hype`, `angry`, `sad`, `surprised`. Laugh is a separate short signal on top of the mood.
 
-### Step 1: features, once per second over the last 3 s
+### Step 1: features, over the newest 3 s, on the schedule in Cost
 Pitch: 40 ms window, 10 ms hop, normalised autocorrelation, 70 to 400 Hz. Use frames with a peak above .5 and a level within 25 dB of the window's 90th percentile.
 
 | Name | Value | `floor` |
@@ -312,8 +318,9 @@ Two-window guards are unchanged for angry and sad. A two-window guard for happy 
 - **Basic hype means "excited", not "happy".** On acted speech 65% of its triggers were anger. So shouting in anger makes Mope hype.
   Accept that and say so in the panel, or let the streamer turn hype off.
 - **Surprised was dropped from basic.** Requiring loudness and high pitch both above 1.5 caught 0% of surprised clips.
-- **Basic hype needs two windows in a row (added).** A single window above the threshold does not enter hype. Leaving is still one window.
-  On neutral reading this cut basic changes from 2.6 to 0.8 a minute on average. Clip-level scores are unchanged, since they do not use streaming guards.
+- **Basic hype needs three windows in a row (added).** A single window above the threshold does not enter hype. Leaving is still one window. Two windows gave 2.7 changes a minute on one report speaker at normal cost; three gave .7 there and .7 on the tune speakers (section 8).
+  On neutral reading, report speakers, normal cost, basic changes average 2.6 a minute with one window, 1.0 with two and
+  .3 with three. Clip-level scores are unchanged, since they do not use streaming guards.
 
 ### What these rules score
 One decision per clip, unseen speakers, running averages, mean of 10 random clip orders. Fear and disgust clips were left out.
@@ -336,10 +343,14 @@ Balanced accuracy counts happy and hype as one class.
 - Not measured: 3 s sliding windows, the smoothing and two-window guards below, and saved profiles.
 
 **Stability:**
-- Smooth each z-score once per second: `s += 0.487 * (z - s)`, which is a 1.5 s time constant. The first value is taken as is. Arousal, valence, rules and
-  `level` all use the smoothed values. With under 1.2 s of speech in the window there is no new z-score, so the last ones stay.
+- Smooth each z-score and probability at each analysed window: `s += (1 - exp(-dt / 1.5)) * (z - s)`, where `dt` is the
+  audio time since the previous analysed window. That is a 1.5 s time constant whatever the cadence (about .49 at one
+  window a second). The first value is taken as is. Arousal, valence, rules and `level` all use the smoothed values. With
+  under 1.2 s of speech in the window there is no new z-score, so the last ones stay.
+- "Two windows in a row" means two consecutive analysed windows, not two seconds.
 - Enter at the threshold `E` in the tables. Leave when any of the mood's conditions falls to half of its number.
 - Hold a mood for at least `voiceHold` (4 s). A rival's margin must be .4 larger. Laugh and surprised may interrupt.
+- Laugh stays on until the next analysed window plus 1 s, so it does not switch off between runs 1.5 to 3 s apart.
 - Silence is the time since the gate was last open. At 10 s the mood becomes neutral, even during a hold.
 
 **`level`, how strongly the mood shows.** One helper, where `E` is the enter threshold from the table:
@@ -358,7 +369,7 @@ Balanced accuracy counts happy and hype as one class.
 | basic | hype | `part(prosodyArousal, 1) * fade` |
 | both | neutral | 0 |
 
-- Recompute it every second from the current smoothed values, also during a hold. A held mood can therefore fade to 0 before it is replaced.
+- Recompute it at each output from the current smoothed values, also during a hold. A held mood can therefore fade to 0 before it is replaced.
 - `voiceSense` acts only through `e(E)`; do not multiply by it again. Round to two decimals only when sending.
 - On the test clips, unsmoothed, the median level on entry was .76 to .99 acted and .66 to .98 conversational, so 1 is common.
 
@@ -534,7 +545,7 @@ No person needed. `cargo test` uses small committed clips; the larger sets run f
 | Keyboard and mouse: mouth open | <= 2% of time | 0% |
 | Breath: mouth open | <= 6% | 3% |
 | Onset, analysis only | 42-clip protocol: median <= 50 ms, p90 <= 80 ms | Prototype: 32, 68. T3: 46.0 / 72.5 ms (n=19); continuous stream: 50.8 / 81.6 ms (n=76, report only). Owner raised median limit from 45 ms: 1 ms is within the noise of 19 onsets; estimated full path 5 + 3 + 46 = 54 ms, inside the 80 ms goal |
-| Laughter clips flagged | >= 70% | 73% (22 of 30 ESC laughing clips, streamed) |
+| Laughter clips flagged | >= 70% | 73% (22 of 30 ESC laughing clips, streamed through `laughter_stream`, normal cost); keyboard 0 of 30, mouse 0 of 30, breathing 0 of 30, coughing 1 of 30 |
 | Laughter on speech clips | <= 2% | 0% (CREMA-D and MELD clips, report and tune speakers) |
 | Step 3a on acted clips: balanced accuracy | >= .45 | .452 report speakers (.495 tune) |
 | Step 3a on acted clips: neutral stays neutral | >= .88 | .98 report speakers |
@@ -547,9 +558,10 @@ No person needed. `cargo test` uses small committed clips; the larger sets run f
 | `level`, hand-worked | the examples below, to two decimals | unit test `level_examples` passes |
 | Socket closes during a mood, an open mouth and a laugh | overlay returns to the voice-off picture without a `hush`; keys released | not measured |
 | Snapshot on connect | exactly the frames and order in section 6, for both roles, voice on and off | not measured |
-| Mood changes on neutral reading | <= 2 a minute on each reporting speaker, 3 minutes each | model 1.67 to 2.00; basic 0 to 1.33 |
+| Mood changes on neutral reading | <= 2 a minute on each reporting speaker, 3 minutes each | **Not met in model mode.** Live, real time, measured cost, normal PC (second run): model jmk 2.33, ksp 1.67, rms 2.00, slt 2.00 a minute (first run had rms 2.33 and jmk 1.67, so single speakers move by about .33 between runs); basic 0 to .67. Simulated cost, report speakers: model 2.00 mean, max 2.33 at 200 ms and max 2.00 at 500 ms; tune speakers max 2.00 at 200 ms. Basic max .67 at 200 ms and .67 at 500 ms, with three windows |
 | Any mood after silence | neutral within 12 s | 10.0 s in both modes, after real speech |
-| Emotion thread | <= 20% of one core | 18% model, 14% basic, per instance, M2 Pro, release |
+| Emotion thread, live, real time | <= 20% of one core, per instance | **19.0% model, 0.5% basic**, measured with four instances in real time, M2 Pro, release. Model runs took 250 to 300 ms of wall time, one run per 1 to 1.5 s. Windows CPU cost still unverified |
+| Live path with a slow model: no drops, no gaps, bounded lag, budget | 0 dropped, 0 gaps, lag < 1 s, <= 20% | Committed test `live_pace_with_a_slow_model_drops_nothing_and_keeps_the_budget` (250 ms classifier, 6 s paced): passes. Paced reading worst lag .3 s; blocks are queued on the worker thread, so the lag is the analysis time in the single-thread test |
 | Voice off: screenshots | pixel-identical to baseline | not measured |
 
 `level` examples. Values are after smoothing, and silence is 0 s unless stated:

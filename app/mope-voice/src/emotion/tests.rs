@@ -65,8 +65,17 @@ fn formulas_unclamped() {
     );
 }
 fn decision(r: &mut Rules, z: [f32; 8], at: u64, t: &Tune) -> Output {
-    r.update(z, [1.; 5]);
-    r.tick(at, 0., Mode::Model, t, &Params::default(), true, None)
+    r.update(z, [1.; 5], 1.);
+    r.tick(
+        at,
+        0.,
+        Mode::Model,
+        t,
+        &Params::default(),
+        true,
+        None,
+        16000,
+    )
 }
 #[test]
 fn angry_sad_guards_hold_rivals_and_hysteresis() {
@@ -92,14 +101,32 @@ fn angry_sad_guards_hold_rivals_and_hysteresis() {
     assert_eq!(decision(&mut r, z, 16000, &t).mood, Mood::Happy);
     set_state(&mut r, [0., 0., 0., 0.6, 0., 0., 0., 0.]);
     assert_eq!(
-        r.tick(96000, 0., Mode::Model, &t, &Params::default(), false, None)
-            .mood,
+        r.tick(
+            96000,
+            0.,
+            Mode::Model,
+            &t,
+            &Params::default(),
+            false,
+            None,
+            16000
+        )
+        .mood,
         Mood::Happy
     );
     set_state(&mut r, [0.; 8]);
     assert_eq!(
-        r.tick(112000, 0., Mode::Model, &t, &Params::default(), false, None)
-            .mood,
+        r.tick(
+            112000,
+            0.,
+            Mode::Model,
+            &t,
+            &Params::default(),
+            false,
+            None,
+            16000
+        )
+        .mood,
         Mood::Neutral
     );
 }
@@ -119,21 +146,45 @@ fn switches_surprise_deadline_laugh_expiry_and_silence_override_hold() {
             &t,
             &Params::default(),
             false,
-            Some(0.6)
+            Some(0.6),
+            16000
         )
         .mood,
         Mood::Neutral
     );
     assert!(r.output.laugh);
+    // Held through the next analysed window (one period) plus one second.
     assert!(
-        !r.tick(56000, 0., Mode::Model, &t, &Params::default(), false, None)
-            .laugh
+        r.tick(
+            56000,
+            0.,
+            Mode::Model,
+            &t,
+            &Params::default(),
+            false,
+            None,
+            16000
+        )
+        .laugh
+    );
+    assert!(
+        !r.tick(
+            72000,
+            0.,
+            Mode::Model,
+            &t,
+            &Params::default(),
+            false,
+            None,
+            16000
+        )
+        .laugh
     );
     assert_eq!(r.output.mood, Mood::Neutral);
     set_state(&mut r, [3.; 8]);
     t.hold = 20.;
-    r.tick(56000, 0., Mode::Basic, &t, &Params::default(), true, None);
-    r.tick(60000, 0., Mode::Basic, &t, &Params::default(), true, None);
+    r.tick(56000, 0., Mode::Basic, &t, &two(), true, None, 16000);
+    r.tick(60000, 0., Mode::Basic, &t, &two(), true, None, 16000);
     assert_eq!(r.output.mood, Mood::Hype);
     assert_eq!(
         r.tick(
@@ -143,7 +194,8 @@ fn switches_surprise_deadline_laugh_expiry_and_silence_override_hold() {
             &t,
             &Params::default(),
             false,
-            None
+            None,
+            16000
         )
         .mood,
         Mood::Neutral
@@ -157,13 +209,14 @@ fn switches_surprise_deadline_laugh_expiry_and_silence_override_hold() {
         &Params::default(),
         false,
         Some(1.),
+        16000,
     );
     assert_eq!(r.output.mood, Mood::Neutral);
     assert!(!r.output.laugh);
     t.allow = vec![Allowed::Hype];
     t.mood = 0;
     assert_eq!(
-        r.tick(240000, 0., Mode::Basic, &t, &Params::default(), true, None)
+        r.tick(240000, 0., Mode::Basic, &t, &two(), true, None, 16000)
             .mood,
         Mood::Neutral
     );
@@ -176,7 +229,16 @@ fn sensitivity_divides_thresholds_once() {
         sense: 2.,
         ..Tune::default()
     };
-    let o = r.tick(16000, 0., Mode::Model, &t, &Params::default(), true, None);
+    let o = r.tick(
+        16000,
+        0.,
+        Mode::Model,
+        &t,
+        &Params::default(),
+        true,
+        None,
+        16000,
+    );
     assert_eq!(o.mood, Mood::Happy);
     assert!((o.level - 1.).abs() < 1e-6);
 }
@@ -312,23 +374,24 @@ fn warmup_smoothing_missing_pitch_and_short_speech_budget_guard() {
     assert!(e.rules.output.laugh);
     assert!(e.baseline.profile().is_none());
     let mut r = Rules::default();
-    r.update([2.; 8], [1.; 5]);
+    r.update([2.; 8], [1.; 5], 1.);
     assert_eq!(r.smooth, Some([2.; 8]));
-    r.update([4.; 8], [1.; 5]);
-    assert!((r.smooth.unwrap()[0] - 2.974).abs() < 1e-6);
+    r.update([4.; 8], [1.; 5], 1.);
+    let alpha = 1. - (-1f32 / 1.5).exp();
+    assert!((r.smooth.unwrap()[0] - (2. + 2. * alpha)).abs() < 1e-6);
 }
 #[test]
 fn silence_does_not_reactivate_stale_mood_at_first_speech_block() {
     let mut r = Rules::default();
     let t = Tune::default();
-    r.update([3.; 8], [1.; 5]);
+    r.update([3.; 8], [1.; 5], 1.);
     assert_eq!(
-        r.tick(0, 0., Mode::Basic, &t, &Params::default(), true, None)
+        r.tick(0, 0., Mode::Basic, &t, &two(), true, None, 16000)
             .mood,
         Mood::Neutral
     );
     assert_eq!(
-        r.tick(16000, 0., Mode::Basic, &t, &Params::default(), true, None)
+        r.tick(16000, 0., Mode::Basic, &t, &two(), true, None, 16000)
             .mood,
         Mood::Hype
     );
@@ -340,13 +403,14 @@ fn silence_does_not_reactivate_stale_mood_at_first_speech_block() {
             &t,
             &Params::default(),
             false,
-            None
+            None,
+            16000
         )
         .mood,
         Mood::Neutral
     );
     assert_eq!(
-        r.tick(160256, 0., Mode::Basic, &t, &Params::default(), false, None)
+        r.tick(160256, 0., Mode::Basic, &t, &two(), false, None, 16000)
             .mood,
         Mood::Neutral
     );
@@ -371,9 +435,9 @@ fn intensity_recomputes_once_per_second_and_edges_bypass_cadence() {
         hold: 20.,
         ..Tune::default()
     };
-    r.update([2.; 8], [1.; 5]);
-    r.tick(0, 0., Mode::Basic, &t, &Params::default(), true, None);
-    let start = r.tick(16000, 3., Mode::Basic, &t, &Params::default(), true, None);
+    r.update([2.; 8], [1.; 5], 1.);
+    r.tick(0, 0., Mode::Basic, &t, &two(), true, None, 16000);
+    let start = r.tick(16000, 3., Mode::Basic, &t, &two(), true, None, 16000);
     let held = r.tick(
         16256,
         3.016,
@@ -382,10 +446,11 @@ fn intensity_recomputes_once_per_second_and_edges_bypass_cadence() {
         &Params::default(),
         false,
         None,
+        16000,
     );
     assert_eq!(start.level, held.level);
     assert!(
-        r.tick(32000, 4., Mode::Basic, &t, &Params::default(), false, None)
+        r.tick(32000, 4., Mode::Basic, &t, &two(), false, None, 16000)
             .level
             < start.level
     );
@@ -399,6 +464,7 @@ fn intensity_recomputes_once_per_second_and_edges_bypass_cadence() {
         &Params::default(),
         false,
         None,
+        16000,
     );
     assert_eq!(disabled.mood, Mood::Neutral);
     assert_eq!(disabled.level, 0.);
@@ -409,27 +475,72 @@ fn rival_needs_point_four_margin_and_surprise_can_interrupt_hold() {
     let mut r = Rules::default();
     set_state(&mut r, [0., 0., 0., 2., 0., 0., 0., 0.]);
     assert_eq!(
-        r.tick(16000, 0., Mode::Model, &t, &Params::default(), true, None)
-            .mood,
+        r.tick(
+            16000,
+            0.,
+            Mode::Model,
+            &t,
+            &Params::default(),
+            true,
+            None,
+            16000
+        )
+        .mood,
         Mood::Happy
     );
     set_state(&mut r, [0., 0., 0., 2., 0., 2.3, 0., 0.]);
-    r.tick(96000, 0., Mode::Model, &t, &Params::default(), true, None);
+    r.tick(
+        96000,
+        0.,
+        Mode::Model,
+        &t,
+        &Params::default(),
+        true,
+        None,
+        16000,
+    );
     assert_eq!(
-        r.tick(112000, 0., Mode::Model, &t, &Params::default(), true, None)
-            .mood,
+        r.tick(
+            112000,
+            0.,
+            Mode::Model,
+            &t,
+            &Params::default(),
+            true,
+            None,
+            16000
+        )
+        .mood,
         Mood::Happy
     );
     set_state(&mut r, [0., 0., 0., 2., 0., 3., 0., 0.]);
     assert_eq!(
-        r.tick(128000, 0., Mode::Model, &t, &Params::default(), true, None)
-            .mood,
+        r.tick(
+            128000,
+            0.,
+            Mode::Model,
+            &t,
+            &Params::default(),
+            true,
+            None,
+            16000
+        )
+        .mood,
         Mood::Angry
     );
     set_state(&mut r, [2., 2., 2., 0., 0., 4., 0., 10.]);
     assert_eq!(
-        r.tick(144000, 0., Mode::Model, &t, &Params::default(), true, None)
-            .mood,
+        r.tick(
+            144000,
+            0.,
+            Mode::Model,
+            &t,
+            &Params::default(),
+            true,
+            None,
+            16000
+        )
+        .mood,
         Mood::Surprised
     );
 }
@@ -446,14 +557,41 @@ fn all_allow_switches_apply_without_restart_and_mood_off_keeps_laugh() {
         let mut r = Rules::default();
         set_state(&mut r, z);
         let mut t = Tune::default();
-        r.tick(16000, 0., Mode::Model, &t, &Params::default(), true, None);
-        r.tick(32000, 0., Mode::Model, &t, &Params::default(), true, None);
+        r.tick(
+            16000,
+            0.,
+            Mode::Model,
+            &t,
+            &Params::default(),
+            true,
+            None,
+            16000,
+        );
+        r.tick(
+            32000,
+            0.,
+            Mode::Model,
+            &t,
+            &Params::default(),
+            true,
+            None,
+            16000,
+        );
         assert_eq!(r.output.mood, forbidden);
         t.allow.retain(|x| *x != disabled);
         r.retune();
         assert_ne!(
-            r.tick(32256, 0., Mode::Model, &t, &Params::default(), false, None)
-                .mood,
+            r.tick(
+                32256,
+                0.,
+                Mode::Model,
+                &t,
+                &Params::default(),
+                false,
+                None,
+                16000
+            )
+            .mood,
             forbidden
         );
     }
@@ -471,6 +609,7 @@ fn all_allow_switches_apply_without_restart_and_mood_off_keeps_laugh() {
         &Params::default(),
         true,
         Some(0.9),
+        16000,
     );
     assert_eq!(o.mood, Mood::Neutral);
     assert!(o.laugh);
@@ -482,7 +621,8 @@ fn all_allow_switches_apply_without_restart_and_mood_off_keeps_laugh() {
             &t,
             &Params::default(),
             false,
-            Some(0.9)
+            Some(0.9),
+            16000
         )
         .laugh
     );
@@ -548,24 +688,58 @@ fn happy_can_become_hype_after_hold_using_hypes_first_threshold_margin() {
     let t = Tune::default();
     set_state(&mut r, [0., 0., 0., 2., 0., 0., 0., 0.]);
     assert_eq!(
-        r.tick(16000, 0., Mode::Model, &t, &Params::default(), true, None)
-            .mood,
+        r.tick(
+            16000,
+            0.,
+            Mode::Model,
+            &t,
+            &Params::default(),
+            true,
+            None,
+            16000
+        )
+        .mood,
         Mood::Happy
     );
     set_state(&mut r, [4., 4., 4., 2., 0., 0., 0., 0.]);
     assert_eq!(
-        r.tick(32000, 0., Mode::Model, &t, &Params::default(), true, None)
-            .mood,
+        r.tick(
+            32000,
+            0.,
+            Mode::Model,
+            &t,
+            &Params::default(),
+            true,
+            None,
+            16000
+        )
+        .mood,
         Mood::Happy
     );
     assert_eq!(
-        r.tick(80000, 0., Mode::Model, &t, &Params::default(), true, None)
-            .mood,
+        r.tick(
+            80000,
+            0.,
+            Mode::Model,
+            &t,
+            &Params::default(),
+            true,
+            None,
+            16000
+        )
+        .mood,
         Mood::Hype
     );
 }
 
 /// A window whose probabilities pass the absolute floors, as a live stream provides.
+/// Two consecutive windows, for tests of the other basic rules that predate the three-window default.
+fn two() -> Params {
+    Params {
+        basic_run: 2,
+        ..Params::default()
+    }
+}
 fn set_state(r: &mut Rules, z: [f32; 8]) {
     r.smooth = Some(z);
     r.prob = Some([1.; 5]);
@@ -575,46 +749,228 @@ fn absolute_floor_rejects_a_relative_spike_in_model_mode() {
     // A large z-score from an implausibly small probability is not a mood.
     let t = Tune::default();
     let mut r = Rules::default();
-    r.update([0., 0., 0., 2., 0., 0., 0., 0.], [0.01, 0., 0., 0., 0.]);
+    r.update([0., 0., 0., 2., 0., 0., 0., 0.], [0.01, 0., 0., 0., 0.], 1.);
     assert_eq!(
-        r.tick(16000, 0., Mode::Model, &t, &Params::default(), true, None)
-            .mood,
+        r.tick(
+            16000,
+            0.,
+            Mode::Model,
+            &t,
+            &Params::default(),
+            true,
+            None,
+            16000
+        )
+        .mood,
         Mood::Neutral
     );
     let mut r = Rules::default();
-    r.update([0., 0., 0., 2., 0., 0., 0., 0.], [0.2, 0., 0., 0., 0.]);
+    r.update([0., 0., 0., 2., 0., 0., 0., 0.], [0.2, 0., 0., 0., 0.], 1.);
     assert_eq!(
-        r.tick(16000, 0., Mode::Model, &t, &Params::default(), true, None)
-            .mood,
+        r.tick(
+            16000,
+            0.,
+            Mode::Model,
+            &t,
+            &Params::default(),
+            true,
+            None,
+            16000
+        )
+        .mood,
         Mood::Happy
     );
 }
 #[test]
-fn basic_hype_needs_two_windows_in_a_row() {
+fn basic_hype_needs_three_windows_in_a_row() {
     let t = Tune::default();
     let mut r = Rules::default();
     set_state(&mut r, [3.; 8]);
     assert_eq!(
-        r.tick(0, 0., Mode::Basic, &t, &Params::default(), true, None)
-            .mood,
+        r.tick(
+            0,
+            0.,
+            Mode::Basic,
+            &t,
+            &Params::default(),
+            true,
+            None,
+            16000
+        )
+        .mood,
         Mood::Neutral
     );
-    // A quiet window in between restarts the count.
+    // A quiet window in between restarts the count; three in a row are needed.
     set_state(&mut r, [0.; 8]);
     assert_eq!(
-        r.tick(16000, 0., Mode::Basic, &t, &Params::default(), true, None)
-            .mood,
+        r.tick(
+            16000,
+            0.,
+            Mode::Basic,
+            &t,
+            &Params::default(),
+            true,
+            None,
+            16000
+        )
+        .mood,
         Mood::Neutral
     );
     set_state(&mut r, [3.; 8]);
     assert_eq!(
-        r.tick(32000, 0., Mode::Basic, &t, &Params::default(), true, None)
-            .mood,
+        r.tick(
+            32000,
+            0.,
+            Mode::Basic,
+            &t,
+            &Params::default(),
+            true,
+            None,
+            16000
+        )
+        .mood,
         Mood::Neutral
     );
     assert_eq!(
-        r.tick(48000, 0., Mode::Basic, &t, &Params::default(), true, None)
-            .mood,
+        r.tick(
+            48000,
+            0.,
+            Mode::Basic,
+            &t,
+            &Params::default(),
+            true,
+            None,
+            16000
+        )
+        .mood,
+        Mood::Neutral
+    );
+    assert_eq!(
+        r.tick(
+            64000,
+            0.,
+            Mode::Basic,
+            &t,
+            &Params::default(),
+            true,
+            None,
+            16000
+        )
+        .mood,
         Mood::Hype
     );
+}
+
+/// Counts classifier calls and answers instantly, for cadence tests.
+struct Counting(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+impl model::Classifier for Counting {
+    fn predict(&mut self, _: &[f32]) -> Result<model::Tags, ()> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(model::Tags {
+            log_emotion: [-2.; 5],
+            laughter: 0.,
+        })
+    }
+}
+/// A classifier that takes 250 ms per answer, slower than the 200 ms plan.
+struct Slow;
+impl model::Classifier for Slow {
+    fn predict(&mut self, _: &[f32]) -> Result<model::Tags, ()> {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        Ok(model::Tags {
+            log_emotion: [-2.; 5],
+            laughter: 0.,
+        })
+    }
+}
+fn speech_tone(start: u64) -> Block {
+    Block {
+        start,
+        samples: std::array::from_fn(|i| {
+            ((start + i as u64) as f32 * 200. * std::f32::consts::TAU / 16000.).sin() * 0.1
+        }),
+    }
+}
+#[test]
+fn cadence_follows_run_cost_on_the_audio_clock() {
+    use std::sync::{Arc, atomic::AtomicUsize};
+    fn runs(cost_ms: u64) -> usize {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut e = Emotion::default().simulated(std::time::Duration::from_millis(cost_ms));
+        e.classifier = Some(Box::new(Counting(calls.clone())));
+        for start in (0..10 * 16000u64).step_by(256) {
+            e.process(&speech_tone(start), true);
+        }
+        calls.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    // 200 ms: max(1 s, 5 x 0.2 s) = 1 s spacing. The first check falls 16 ms after the first
+    // block, so runs fall at 2.016, 3.016 ... 9.016 s of audio.
+    assert_eq!(runs(200), 8);
+    // 500 ms: 2.5 s spacing.
+    assert_eq!(runs(500), 4);
+}
+#[test]
+fn live_pace_with_a_slow_model_drops_nothing_and_keeps_the_budget() {
+    use std::{
+        sync::mpsc::{TrySendError, sync_channel},
+        thread,
+        time::{Duration, Instant},
+    };
+    let seconds = 6u64;
+    let blocks = seconds * 16000 / 256;
+    let (tx, rx) = sync_channel::<Block>(256);
+    let t0 = Instant::now();
+    let producer = thread::spawn(move || {
+        let mut dropped = 0u64;
+        for i in 0..blocks {
+            let due = t0 + Duration::from_micros(i * 16_000);
+            thread::sleep(due.saturating_duration_since(Instant::now()));
+            match tx.try_send(speech_tone(i * 256)) {
+                Ok(()) => {}
+                Err(TrySendError::Full(_)) => dropped += 1,
+                Err(TrySendError::Disconnected(_)) => break,
+            }
+        }
+        dropped
+    });
+    let mut e = Emotion {
+        classifier: Some(Box::new(Slow)),
+        cost: Cost::Measured,
+        ..Emotion::default()
+    };
+    let mut expected = 0u64;
+    let mut gaps = 0u64;
+    let mut worst_lag = Duration::ZERO;
+    while let Ok(block) = rx.recv() {
+        if block.start != expected {
+            gaps += 1;
+        }
+        expected = block.start + 256;
+        let due = t0 + Duration::from_micros(block.start / 256 * 16_000);
+        worst_lag = worst_lag.max(Instant::now().saturating_duration_since(due));
+        e.process(&block, true);
+    }
+    let dropped = producer.join().unwrap();
+    let elapsed = t0.elapsed().as_secs_f64();
+    let share = e.run_time.as_secs_f64() / elapsed;
+    eprintln!(
+        "paced: runs={} max_run_ms={} share={share:.3} worst_lag_ms={} dropped={dropped} gaps={gaps}",
+        e.runs,
+        e.max_run.as_millis(),
+        worst_lag.as_millis()
+    );
+    assert_eq!(dropped, 0, "blocks were dropped");
+    assert_eq!(gaps, 0, "the stream had gaps");
+    assert!(
+        worst_lag < Duration::from_secs(1),
+        "analysis lagged the audio"
+    );
+    // Steady state is at most 20%. A short window can contain one whole run more than that
+    // (the first run starts at 2 s), so one run is allowed at the edge.
+    assert!(
+        e.run_time.as_secs_f64() <= 0.20 * elapsed + e.max_run.as_secs_f64(),
+        "analysis used more than 20% of one core"
+    );
+    assert!(share <= 1., "share is a fraction");
+    assert!(e.runs >= 2, "analysis did not keep up its schedule");
 }

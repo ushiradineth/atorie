@@ -16,7 +16,10 @@ use baseline::Baseline;
 use budget::Budget;
 use model::{Classifier, SenseVoice};
 use rules::{Params, Rules};
-use std::{collections::VecDeque, time::Instant};
+use std::{
+    collections::VecDeque,
+    time::{Duration, Instant},
+};
 
 /// Feature order: loud, pitch, high, H, S, A, N, U. Basic uses the first three.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -79,8 +82,20 @@ pub trait Processor: Send {
     /// and the >=1.2 s speech guard when extracting windows. Do not mutate the active baseline.
     fn fit_baseline(&mut self, talk: &[SpeechBlock]) -> Option<ProfilePart>;
 }
+/// Run cost assumed for fast replay and for the normal-PC evaluation (plan section 3).
+pub(super) const NORMAL_COST: Duration = Duration::from_millis(200);
+
+/// Run cost. Live measures each run's wall time; replay and tests use a fixed cost so that
+/// the cadence is the same on every machine.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Cost {
+    Measured,
+    Simulated(Duration),
+}
+
 /// All audio is a bounded, temporary three-second window on the emotion worker.
-#[derive(Default)]
+/// Analysis runs on an audio-time schedule: after a run costing c, the next may start
+/// after max(1 s, 5c). Processing a block never sleeps, so skipped windows cost nothing.
 pub struct Emotion {
     classifier: Option<Box<dyn Classifier>>,
     baseline: Baseline,
@@ -88,23 +103,61 @@ pub struct Emotion {
     tune: Tune,
     window: VecDeque<SpeechBlock>,
     end: Option<u64>,
+    /// Audio time (samples) at which the next analysis may start.
     next: u64,
+    /// Audio time at which the last analysed window ended.
+    last_run: Option<u64>,
+    /// Spacing of analysed windows, samples: max(1 s, 5 x the last run's cost).
+    period: u64,
     last_speech: u64,
     speech_since_update: u64,
     budget: Budget,
+    cost: Cost,
+    /// Time spent loading the model. Charged to the schedule, never run on the stream.
+    load: Duration,
+    /// Number of analysed windows and their measured wall time, for evaluation.
+    pub(super) runs: u64,
+    pub(super) run_time: Duration,
+    pub(super) max_run: Duration,
     priority: bool,
     params: Params,
+}
+impl Default for Emotion {
+    fn default() -> Self {
+        Self {
+            classifier: None,
+            baseline: Baseline::default(),
+            rules: Rules::default(),
+            tune: Tune::default(),
+            window: VecDeque::new(),
+            end: None,
+            next: 0,
+            last_run: None,
+            period: 16000,
+            last_speech: 0,
+            speech_since_update: 0,
+            budget: Budget::default(),
+            cost: Cost::Simulated(Duration::from_millis(200)),
+            load: Duration::ZERO,
+            runs: 0,
+            run_time: Duration::ZERO,
+            max_run: Duration::ZERO,
+            priority: false,
+            params: Params::default(),
+        }
+    }
 }
 impl Emotion {
     pub fn new(model: Option<&Path>) -> (Self, Option<crate::wire::Fault>) {
         let mut result = Self {
             priority: budget::lower_priority(),
+            cost: Cost::Measured,
             ..Self::default()
         };
         let fault = model.and_then(|path| {
             let start = Instant::now();
             let loaded = SenseVoice::load(path);
-            result.budget.charge(start);
+            result.load = start.elapsed();
             match loaded {
                 Ok(model) => {
                     result.classifier = Some(Box::new(model));
@@ -114,6 +167,27 @@ impl Emotion {
             }
         });
         (result, fault)
+    }
+    /// Production constructor. Fast WAV replay uses the normal run cost (200 ms), so its
+    /// cadence does not depend on the machine it runs on. Live runs measure their own cost.
+    pub fn for_run(model: Option<&Path>, fast: bool) -> (Self, Option<crate::wire::Fault>) {
+        let (e, fault) = Self::new(model);
+        if fast {
+            (e.simulated(NORMAL_COST), fault)
+        } else {
+            (e, fault)
+        }
+    }
+    /// Replay with a fixed run cost, so the cadence is the same as on a machine of that speed.
+    pub fn simulated(mut self, cost: Duration) -> Self {
+        self.cost = Cost::Simulated(cost);
+        // Model load time is machine-dependent, so a simulated clock does not count it.
+        self.load = Duration::ZERO;
+        self
+    }
+    fn schedule(&mut self, cost: Duration) -> u64 {
+        self.period = ((5. * cost.as_secs_f64()).max(1.0f64) * 16000.).round() as u64;
+        self.period
     }
     fn samples(window: &VecDeque<SpeechBlock>) -> (Vec<f32>, usize) {
         let skip = (window.len() * 256).saturating_sub(48000);
@@ -169,10 +243,15 @@ impl Processor for Emotion {
             self.priority = budget::lower_priority();
         }
         let end = block.start + 256;
+        if self.end.is_none() {
+            // A model load delays the first analysis; it never stalls the stream.
+            self.next = block.start + (5. * self.load.as_secs_f64() * 16000.) as u64;
+        }
         if self.end.is_some_and(|last| last != block.start) {
             self.window.clear();
             self.rules = Rules::default();
-            self.next = end + 16000;
+            self.next = block.start + 16000;
+            self.last_run = None;
             self.last_speech = block.start;
             self.speech_since_update = 0;
         }
@@ -188,23 +267,27 @@ impl Processor for Emotion {
         while self.window.len() > 188 {
             self.window.pop_front();
         }
-        if self.next == 0 {
-            self.next = block.start + 16000;
-        }
         let mut fresh = false;
         let mut laughter = None;
         if end >= self.next {
-            self.next += ((end - self.next) / 16000 + 1) * 16000;
             let (samples, count) = Self::samples(&self.window);
             if count >= 19200 && self.priority {
-                self.budget.wait();
-                let start = Instant::now();
+                let started = Instant::now();
                 let (x, laugh) = self.extract(&samples);
+                let elapsed = started.elapsed();
+                self.runs += 1;
+                self.run_time += elapsed;
+                self.max_run = self.max_run.max(elapsed);
+                let cost = match self.cost {
+                    Cost::Measured => elapsed,
+                    Cost::Simulated(d) => d,
+                };
                 laughter = laugh;
                 if let Some(x) = x {
+                    let since = end - self.last_run.unwrap_or(end.saturating_sub(16000));
                     if let Some(z) = self.baseline.z(x, &self.params.floor) {
                         let p = [x[3], x[4], x[5], x[6], x[7]].map(f32::exp);
-                        self.rules.update(z, p);
+                        self.rules.update(z, p, since as f32 / 16000.);
                         fresh = true;
                     }
                     self.baseline
@@ -213,9 +296,12 @@ impl Processor for Emotion {
                 } else {
                     self.rules.break_sequence();
                 }
-                self.budget.charge(start);
+                self.last_run = Some(end);
+                self.next = end + self.schedule(cost);
             } else {
+                // Not enough speech to analyse: the stream goes on, and the next check is in 1 s.
                 self.rules.break_sequence();
+                self.next = end + 16000;
             }
         }
         Some(self.rules.tick(
@@ -226,6 +312,7 @@ impl Processor for Emotion {
             &self.params,
             fresh,
             laughter,
+            self.period,
         ))
     }
     fn tune(&mut self, tune: &Tune) {

@@ -1,18 +1,17 @@
 //! Opt-in local corpus measurements. No recordings, labels, features or model text
 //! are written. Only aggregate derived measurements are printed.
 //!
-//! Model outputs are recorded once per clip or speaker, then the production
-//! `Emotion::process` replays them under each parameter set. Replays use the same
-//! windows, guards and holds as a live stream; only the classifier answers are cached
-//! in memory.
+//! Clip-level scores come from recorded classifier answers. Streaming numbers come from
+//! `Emotion::process` itself, with the real model, on the audio-time schedule at a fixed
+//! simulated run cost, so the cadence is the same on every machine. `reading_paced` runs in
+//! real time with the live cost and measures CPU share.
 use super::*;
 use rules::{Params, Ready};
 use serde::Deserialize;
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::BTreeMap,
     path::PathBuf,
-    sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// Speakers used to choose thresholds. Reported numbers come from the other speakers.
@@ -20,6 +19,9 @@ const ARCTIC_TUNE: [&str; 3] = ["awb", "bdl", "clb"];
 const ARCTIC_REPORT: [&str; 4] = ["jmk", "ksp", "rms", "slt"];
 /// Reading length per speaker, in seconds of source audio.
 const READING_SECONDS: usize = 180;
+/// Normal inference cost, and the cost of a PC twice as slow again (plan section 3).
+const NORMAL_COST: Duration = Duration::from_millis(200);
+const SLOW_COST: Duration = Duration::from_millis(500);
 
 fn assets() -> Option<PathBuf> {
     std::env::var_os("MOPE_VOICE_ASSETS").map(PathBuf::from)
@@ -47,78 +49,6 @@ fn blocks(audio: &[f32]) -> impl Iterator<Item = Block> + '_ {
     })
 }
 
-/// Classifier answers in call order.
-type Answers = Vec<Result<model::Tags, ()>>;
-
-/// Records every classifier answer, in call order, while passing it through.
-struct Record {
-    inner: SenseVoice,
-    out: Arc<Mutex<Answers>>,
-}
-impl model::Classifier for Record {
-    fn predict(&mut self, samples: &[f32]) -> Result<model::Tags, ()> {
-        let r = self.inner.predict(samples);
-        self.out.lock().unwrap().push(r);
-        r
-    }
-}
-/// Answers from a recording, in the same call order.
-struct Replay(VecDeque<Result<model::Tags, ()>>);
-impl model::Classifier for Replay {
-    fn predict(&mut self, _: &[f32]) -> Result<model::Tags, ()> {
-        self.0.pop_front().unwrap_or(Err(()))
-    }
-}
-
-/// Streams a whole source through production logic with real inference, recording answers.
-fn record_stream(path: &Path, audio: &[f32]) -> Answers {
-    let out = Arc::new(Mutex::new(Vec::new()));
-    let mut e = Emotion {
-        classifier: Some(Box::new(Record {
-            inner: SenseVoice::load(path).expect("model must load"),
-            out: Arc::clone(&out),
-        })),
-        ..Emotion::default()
-    };
-    e.budget.unthrottled = true;
-    for b in blocks(audio) {
-        let speech = gate(&b);
-        e.process(&b, speech);
-    }
-    drop(e);
-    Arc::try_unwrap(out).unwrap().into_inner().unwrap()
-}
-
-/// Mood changes and mood seconds from a replay. `answers` None means basic mode.
-#[derive(Default, Clone, Copy)]
-struct Stream {
-    changes: usize,
-    seconds: f64,
-}
-fn replay(audio: &[f32], answers: Option<&[Result<model::Tags, ()>]>, params: Params) -> Stream {
-    let mut e = Emotion {
-        params,
-        ..Emotion::default()
-    };
-    e.budget.unthrottled = true;
-    if let Some(a) = answers {
-        e.classifier = Some(Box::new(Replay(a.iter().copied().collect())));
-    }
-    e.tune(&Tune::default());
-    let mut last = Mood::Neutral;
-    let mut out = Stream::default();
-    for b in blocks(audio) {
-        let speech = gate(&b);
-        let o = e.process(&b, speech).expect("output every block");
-        if o.mood != last {
-            out.changes += 1;
-            last = o.mood;
-        }
-    }
-    out.seconds = audio.len() as f64 / 16000.;
-    out
-}
-
 /// Concatenated neutral ARCTIC sentences for one speaker, looped to `seconds`.
 fn reading(root: &Path, speaker: &str, seconds: usize) -> Vec<f32> {
     let mut paths: Vec<_> = std::fs::read_dir(root.join("arctic"))
@@ -136,6 +66,75 @@ fn reading(root: &Path, speaker: &str, seconds: usize) -> Vec<f32> {
     (0..seconds * 16000)
         .map(|i| source[i % source.len()])
         .collect()
+}
+
+/// Mood changes and run statistics from one stream.
+#[derive(Default, Clone, Copy)]
+struct Stream {
+    changes: usize,
+    seconds: f64,
+    runs: u64,
+    max_run: Duration,
+}
+impl Stream {
+    fn per_minute(&self) -> f64 {
+        self.changes as f64 / (self.seconds / 60.)
+    }
+}
+/// Streams audio through production logic on the simulated schedule. `model` None is basic mode.
+fn replay(audio: &[f32], model: Option<&Path>, params: Params, cost: Duration) -> Stream {
+    let (e, fault) = Emotion::new(model);
+    assert_eq!(fault, None);
+    let mut e = e.simulated(cost);
+    e.params = params;
+    e.tune(&Tune::default());
+    let mut last = Mood::Neutral;
+    let mut out = Stream::default();
+    for b in blocks(audio) {
+        let o = e.process(&b, gate(&b)).expect("output every block");
+        if o.mood != last {
+            out.changes += 1;
+            last = o.mood;
+        }
+    }
+    out.seconds = audio.len() as f64 / 16000.;
+    out.runs = e.runs;
+    out.max_run = e.max_run;
+    out
+}
+
+/// Real time: each block is handed to the emotion worker at its due time, with the live cost.
+#[derive(Default)]
+struct Paced {
+    stream: Stream,
+    worst_lag: Duration,
+}
+fn reading_paced(root: &Path, speaker: &str, model: Option<&Path>) -> Paced {
+    let audio = reading(root, speaker, READING_SECONDS);
+    let (mut e, fault) = Emotion::new(model);
+    assert_eq!(fault, None);
+    let t0 = Instant::now();
+    let mut out = Paced::default();
+    let mut last = Mood::Neutral;
+    for (i, b) in blocks(&audio).enumerate() {
+        let due = t0 + Duration::from_micros(i as u64 * 16_000);
+        let now = Instant::now();
+        if due > now {
+            std::thread::sleep(due - now);
+        }
+        out.worst_lag = out
+            .worst_lag
+            .max(Instant::now().saturating_duration_since(due));
+        let o = e.process(&b, gate(&b)).unwrap();
+        if o.mood != last {
+            out.stream.changes += 1;
+            last = o.mood;
+        }
+    }
+    out.stream.seconds = audio.len() as f64 / 16000.;
+    out.stream.runs = e.runs;
+    out.stream.max_run = e.max_run;
+    out
 }
 
 #[derive(Deserialize)]
@@ -421,9 +420,54 @@ fn corpus() {
     }
 }
 
+/// Settings for the report: the shipped rules and the rules they replaced, plus each change alone.
+fn variants() -> Vec<(String, Params)> {
+    let shipped = Params::default();
+    let original_floor = [1., 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5];
+    vec![
+        ("shipped".to_string(), shipped),
+        (
+            "absolute floors only".into(),
+            Params {
+                floor: original_floor,
+                ..shipped
+            },
+        ),
+        (
+            "basic three windows".into(),
+            Params {
+                basic_run: 3,
+                ..shipped
+            },
+        ),
+        (
+            "basic four windows".into(),
+            Params {
+                basic_run: 4,
+                ..shipped
+            },
+        ),
+        (
+            "sd floors only".into(),
+            Params {
+                p_min: [0.; 5],
+                ..shipped
+            },
+        ),
+        (
+            "original rules".into(),
+            Params {
+                floor: original_floor,
+                p_min: [0.; 5],
+                basic_run: 1,
+            },
+        ),
+    ]
+}
+
 /// Experiment grid. Only aggregates are printed.
 #[test]
-#[ignore = "record and replay the local corpus under a grid of rule settings; tools/voice-eval.sh --full"]
+#[ignore = "replay the local corpus under alternative rule settings; tools/voice-eval.sh --grid"]
 fn grid_experiment() {
     let (Some(root), Some(path)) = (assets(), model_path()) else {
         eprintln!("SKIP grid: MOPE_VOICE_ASSETS and MOPE_SENSEVOICE_MODEL required");
@@ -450,7 +494,7 @@ fn grid_experiment() {
                 let p = c.x[3 + k].exp();
                 if c.label == 0 {
                     neu.push(p);
-                } else if class_emotion(c.label) == Some(k) {
+                } else if c.label == class_index(emo) {
                     hit.push(p);
                 }
             }
@@ -458,78 +502,34 @@ fn grid_experiment() {
             eprintln!("{title} tune p{}: {emo} {}", names[k], quantiles(hit));
         }
     }
-    let recorded: Vec<(&str, Vec<f32>, Answers)> = std::thread::scope(|s| {
-        let handles: Vec<_> = ARCTIC_TUNE
-            .iter()
-            .chain(&ARCTIC_REPORT)
-            .map(|spk| {
-                let (root, path) = (&root, &path);
-                s.spawn(move || {
-                    let audio = reading(root, spk, READING_SECONDS);
-                    let answers = record_stream(path, &audio);
-                    (*spk, audio, answers)
-                })
-            })
-            .collect();
-        handles.into_iter().map(|h| h.join().unwrap()).collect()
-    });
-    for (k, _) in idx {
-        let mut neu = Vec::new();
-        for (spk, _, answers) in &recorded {
-            if ARCTIC_TUNE.contains(spk) {
-                neu.extend(answers.iter().flatten().map(|a| a.log_emotion[k].exp()));
-            }
+    for (name, params) in variants() {
+        for cost in [NORMAL_COST, SLOW_COST] {
+            eprintln!(
+                "{}",
+                evaluate(&name, &params, cost, &sets, &root, path.as_path())
+            );
         }
-        eprintln!(
-            "arctic tune p{}: neutral reading {}",
-            names[k],
-            quantiles(neu)
-        );
     }
-    let variants = variants();
-    for (name, params) in &variants {
-        let row = evaluate(name, params, &sets, &recorded);
-        eprintln!("{row}");
+}
+/// Label index for a named emotion in the clip table.
+fn class_index(name: &str) -> usize {
+    match name {
+        "happy" => 1,
+        "sad" => 3,
+        "angry" => 2,
+        "surprised" => 4,
+        _ => usize::MAX,
     }
 }
 
-/// Settings for the report: the shipped rules and the rules they replaced, plus each change alone.
-fn variants() -> Vec<(String, Params)> {
-    let shipped = Params::default();
-    let original_floor = [1., 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5];
-    vec![
-        ("shipped".to_string(), shipped),
-        (
-            "absolute floors only".into(),
-            Params {
-                floor: original_floor,
-                ..shipped
-            },
-        ),
-        (
-            "sd floors only".into(),
-            Params {
-                p_min: [0.; 5],
-                ..shipped
-            },
-        ),
-        (
-            "original rules".into(),
-            Params {
-                floor: original_floor,
-                p_min: [0.; 5],
-                basic_run: 1,
-            },
-        ),
-    ]
-}
-
-/// One row: clip scores on report and tune speakers, streaming changes per minute.
+/// One row: clip scores on report and tune speakers, and streaming changes per minute.
 fn evaluate(
     name: &str,
     params: &Params,
+    cost: Duration,
     sets: &[Vec<Clip>; 2],
-    recorded: &[(&str, Vec<f32>, Answers)],
+    root: &Path,
+    model: &Path,
 ) -> String {
     let tune = Tune::default();
     let acted: Vec<&Clip> = sets[0].iter().collect();
@@ -538,52 +538,51 @@ fn evaluate(
     let a_tune = clip_scores(&acted, 4, &tune, params, Some(true));
     let c_report = clip_scores(&conv, 5, &tune, params, Some(false));
     let c_tune = clip_scores(&conv, 5, &tune, params, Some(true));
+    let speakers: Vec<&str> = ARCTIC_TUNE.iter().chain(&ARCTIC_REPORT).copied().collect();
     let streams: Vec<(&str, Stream, Stream)> = std::thread::scope(|s| {
-        let handles: Vec<_> = recorded
+        let handles: Vec<_> = speakers
             .iter()
-            .map(|(spk, audio, answers)| {
+            .map(|spk| {
                 s.spawn(move || {
+                    let audio = reading(root, spk, READING_SECONDS);
                     (
                         *spk,
-                        replay(audio, Some(answers), *params),
-                        replay(audio, None, *params),
+                        replay(&audio, Some(model), *params, cost),
+                        replay(&audio, None, *params, cost),
                     )
                 })
             })
             .collect();
         handles.into_iter().map(|h| h.join().unwrap()).collect()
     });
-    let per_min = |st: &Stream| st.changes as f64 / (st.seconds / 60.);
     let rate = |tuned: bool, model: bool| -> (f64, f64) {
         let v: Vec<f64> = streams
             .iter()
             .filter(|(spk, _, _)| ARCTIC_TUNE.contains(spk) == tuned)
-            .map(|(_, m, b)| per_min(if model { m } else { b }))
+            .map(|(_, m, b)| {
+                if model {
+                    m.per_minute()
+                } else {
+                    b.per_minute()
+                }
+            })
             .collect();
         let mean = v.iter().sum::<f64>() / v.len() as f64;
         let max = v.iter().copied().fold(0., f64::max);
         (mean, max)
     };
     let (mr_mean, mr_max) = rate(false, true);
-    let (mt_mean, _) = rate(true, true);
+    let (mt_mean, mt_max) = rate(true, true);
     let (br_mean, br_max) = rate(false, false);
+    let (bt_mean, bt_max) = rate(true, false);
     let per: Vec<String> = streams
         .iter()
-        .map(|(spk, m, b)| {
-            format!(
-                "{spk}:{}{:.2}/{:.2}",
-                if ARCTIC_TUNE.contains(spk) {
-                    "tune "
-                } else {
-                    ""
-                },
-                per_min(m),
-                per_min(b)
-            )
-        })
+        .map(|(spk, m, b)| format!("{spk}:{:.2}/{:.2}", m.per_minute(), b.per_minute()))
         .collect();
+    let runs = streams.iter().map(|(_, m, _)| m.runs).sum::<u64>() / streams.len() as u64;
     format!(
-        "VARIANT {name}\n  per speaker model/basic per min: {}\n  stream/min report: model mean={mr_mean:.2} max={mr_max:.2}; basic mean={br_mean:.2} max={br_max:.2}; model tune mean={mt_mean:.2}\n  acted report: balanced={:.3} neutral_stays={:.3} precision={:.3} names={:.3}; acted tune: balanced={:.3}\n  conv report: precision={:.3} neutral_stays={:.3} names={:.3}; conv tune: precision={:.3}\n  basic report: acted hype high={:.3} low={:.3} conv neutral={:.3}; laugh clips acted={:.3} conv={:.3}",
+        "VARIANT {name} at run cost {} ms\n  per speaker model/basic per min: {}\n  model analysed windows per speaker {runs}\n  report speakers per min: model mean={mr_mean:.2} max={mr_max:.2}; basic mean={br_mean:.2} max={br_max:.2}\n  tune speakers per min: model mean={mt_mean:.2} max={mt_max:.2}; basic mean={bt_mean:.2} max={bt_max:.2}\n  acted report: balanced={:.3} neutral_stays={:.3} precision={:.3} names={:.3}; acted tune: balanced={:.3}\n  conv report: precision={:.3} neutral_stays={:.3} names={:.3}; conv tune: precision={:.3}\n  basic report: acted hype high={:.3} low={:.3} conv neutral={:.3}; laugh clips acted={:.3} conv={:.3}",
+        cost.as_millis(),
         per.join("  "),
         a_report.balanced,
         a_report.neutral_stays,
@@ -600,17 +599,6 @@ fn evaluate(
         a_report.laugh,
         c_report.laugh,
     )
-}
-
-/// Which emotion index in H, S, A, N, U a label expresses, if any.
-fn class_emotion(label: usize) -> Option<usize> {
-    match label {
-        1 => Some(0),
-        3 => Some(1),
-        2 => Some(2),
-        4 => Some(4),
-        _ => None,
-    }
 }
 
 #[cfg(unix)]
@@ -646,8 +634,8 @@ fn cpu_seconds() -> f64 {
 }
 
 #[test]
-#[ignore = "throttled reading of about three minutes per report speaker, silence and CPU share; tools/voice-eval.sh --full"]
-fn neutral_reading_silence_and_cpu() {
+#[ignore = "real-time reading of three minutes per report speaker, live cost, CPU share; tools/voice-eval.sh --full"]
+fn neutral_reading_and_cpu_paced() {
     let Some(root) = assets() else {
         eprintln!("SKIP reading: MOPE_VOICE_ASSETS required");
         return;
@@ -659,86 +647,60 @@ fn neutral_reading_silence_and_cpu() {
             continue;
         }
         let model = use_model.then(|| model.clone().unwrap());
-        // Each speaker has its own emotion instance on its own thread; the throttle is real.
         let wall = Instant::now();
         let cpu = cpu_seconds();
-        let results: Vec<(&str, usize, Mode)> = std::thread::scope(|s| {
+        let results: Vec<(&str, Paced)> = std::thread::scope(|s| {
             let handles: Vec<_> = ARCTIC_REPORT
                 .iter()
                 .map(|spk| {
                     let (root, model) = (&root, model.as_deref());
-                    s.spawn(move || {
-                        let audio = reading(root, spk, READING_SECONDS);
-                        let (mut e, fault) = Emotion::new(model);
-                        assert_eq!(fault, None);
-                        let (mut changes, mut last) = (0, Mood::Neutral);
-                        for b in blocks(&audio) {
-                            let speech = gate(&b);
-                            let o = e.process(&b, speech).unwrap();
-                            if o.mood != last {
-                                changes += 1;
-                                last = o.mood;
-                            }
-                        }
-                        (*spk, changes, e.mode())
-                    })
+                    s.spawn(move || (*spk, reading_paced(root, spk, model)))
                 })
                 .collect();
             handles.into_iter().map(|h| h.join().unwrap()).collect()
         });
         let elapsed = wall.elapsed().as_secs_f64();
+        // One instance per report speaker; the process share is split evenly between them.
         let share = (cpu_seconds() - cpu) / elapsed / ARCTIC_REPORT.len() as f64;
-        let minutes = READING_SECONDS as f64 / 60.;
-        for (spk, changes, mode) in results {
-            let per_minute = changes as f64 / minutes;
+        let mode = if use_model { Mode::Model } else { Mode::Basic };
+        // Print everything first, so a failed threshold never hides another speaker's numbers.
+        let mut failures = Vec::new();
+        for (spk, p) in &results {
             eprintln!(
-                "neutral reading mode={mode:?} speaker={spk}: changes={changes} per_minute={per_minute:.2}"
+                "paced reading mode={mode:?} speaker={spk}: changes={} per_minute={:.2} runs={} max_run_ms={} worst_lag_ms={}",
+                p.stream.changes,
+                p.stream.per_minute(),
+                p.stream.runs,
+                p.stream.max_run.as_millis(),
+                p.worst_lag.as_millis()
             );
-            assert!(per_minute <= 2., "mood changes above 2 a minute");
-        }
-        eprintln!(
-            "neutral reading mode={:?}: cpu_share_per_instance={share:.4} wall_seconds={elapsed:.1}",
-            if use_model { Mode::Model } else { Mode::Basic }
-        );
-        assert!(share <= 0.20, "emotion CPU share exceeds budget");
-    }
-    // Real speech first, so the mood is active from the stream itself; then source-stamped
-    // silence. Measures seconds of silence until neutral.
-    for use_model in [false, true] {
-        if use_model && model.is_none() {
-            continue;
-        }
-        let model = use_model.then(|| model.clone().unwrap());
-        let mut seconds = None;
-        for spk in ARCTIC_REPORT {
-            let audio = reading(&root, spk, READING_SECONDS);
-            if let Some(t) = silence_return(model.as_deref(), &audio) {
-                seconds = Some((spk, t));
-                break;
+            if p.stream.per_minute() > 2. {
+                failures.push(format!("{spk}: mood changes above 2 a minute"));
+            }
+            if p.worst_lag >= Duration::from_secs(1) {
+                failures.push(format!("{spk}: analysis fell behind the audio"));
             }
         }
-        let (spk, t) = seconds.expect("no report speaker reached a non-neutral mood");
         eprintln!(
-            "silence mode={:?} after speaker={spk}: neutral_after_seconds={t:.3}",
-            if use_model { Mode::Model } else { Mode::Basic }
+            "paced reading mode={mode:?}: cpu_share_per_instance={share:.4} wall_seconds={elapsed:.1}"
         );
-        assert!(
-            t <= 12.,
-            "mood did not return to neutral within 12 s of silence"
-        );
+        if share > 0.20 {
+            failures.push("emotion CPU share exceeds 20%".into());
+        }
+        assert!(failures.is_empty(), "paced reading: {failures:?}");
     }
 }
+
 /// Speech until the mood leaves neutral, then silence. None if the mood never leaves neutral.
 fn silence_return(model: Option<&Path>, audio: &[f32]) -> Option<f64> {
-    let (mut e, fault) = Emotion::new(model);
+    let (e, fault) = Emotion::new(model);
     assert_eq!(fault, None);
-    e.budget.unthrottled = true;
+    let mut e = e.simulated(NORMAL_COST);
     let mut next = 0;
     let mut active = false;
     for b in blocks(audio) {
-        let speech = gate(&b);
         next = b.start + 256;
-        if e.process(&b, speech).unwrap().mood != Mood::Neutral {
+        if e.process(&b, gate(&b)).unwrap().mood != Mood::Neutral {
             active = true;
             break;
         }
@@ -758,34 +720,85 @@ fn silence_return(model: Option<&Path>, audio: &[f32]) -> Option<f64> {
     None
 }
 #[test]
-#[ignore = "several seconds of real throttled inference; tools/voice-eval.sh"]
-fn slow_inference_cpu() {
-    let Some(path) = model_path() else {
-        eprintln!("SKIP CPU: MOPE_SENSEVOICE_MODEL required");
+#[ignore = "silence after real speech, normal cost; tools/voice-eval.sh --full"]
+fn silence_returns_to_neutral() {
+    let Some(root) = assets() else {
+        eprintln!("SKIP silence: MOPE_VOICE_ASSETS required");
         return;
     };
-    assert!(budget::lower_priority());
-    let mut m = SenseVoice::load(&path).unwrap();
-    let x = tests::synthetic(48000);
-    let mut b = Budget::default();
-    // Deliberately >200 ms work tests debt even on a fast machine.
-    let wall = Instant::now();
-    let cpu = cpu_seconds();
-    for _ in 0..5 {
-        b.wait();
-        let t = Instant::now();
-        m.predict(&x).unwrap();
-        while t.elapsed() < Duration::from_millis(220) {
-            std::hint::spin_loop();
+    let model = model_path();
+    for use_model in [false, true] {
+        if use_model && model.is_none() {
+            continue;
         }
-        b.charge(t);
+        let model = use_model.then(|| model.clone().unwrap());
+        let mut found = None;
+        for spk in ARCTIC_REPORT {
+            let audio = reading(&root, spk, READING_SECONDS);
+            if let Some(t) = silence_return(model.as_deref(), &audio) {
+                found = Some((spk, t));
+                break;
+            }
+        }
+        let (spk, t) = found.expect("no report speaker reached a non-neutral mood");
+        eprintln!(
+            "silence mode={:?} after speaker={spk}: neutral_after_seconds={t:.3}",
+            if use_model { Mode::Model } else { Mode::Basic }
+        );
+        assert!(
+            t <= 12.,
+            "mood did not return to neutral within 12 s of silence"
+        );
     }
-    b.wait();
-    let cpu = cpu_seconds() - cpu;
-    let wall = wall.elapsed().as_secs_f64();
-    eprintln!(
-        "slow inference: runs=5 cpu_seconds={cpu:.3} wall_seconds={wall:.3} cpu_share={:.4}",
-        cpu / wall
-    );
-    assert!(cpu / wall <= 0.20);
+}
+
+#[test]
+#[ignore = "five-second ESC clips through the streaming path, normal cost; tools/voice-eval.sh --full"]
+fn laughter_stream() {
+    let (Some(root), Some(path)) = (assets(), model_path()) else {
+        eprintln!("SKIP laughter stream: MOPE_VOICE_ASSETS and MOPE_SENSEVOICE_MODEL required");
+        return;
+    };
+    let (e, fault) = Emotion::new(Some(&path));
+    assert_eq!(fault, None);
+    let mut e = e.simulated(NORMAL_COST);
+    let mut at = 0u64;
+    for kind in [
+        "laughing",
+        "keyboard_typing",
+        "mouse_click",
+        "breathing",
+        "coughing",
+    ] {
+        let (mut yes, mut n) = (0, 0);
+        for i in 0..30 {
+            let p = root.join("esc").join(format!("{kind}-{i}.wav"));
+            if !p.is_file() {
+                continue;
+            }
+            let x = wav(&p);
+            let mut flagged = false;
+            // A one-block source gap separates clips, so no clip inherits another's state.
+            at += 256;
+            for samples in x.chunks(256) {
+                let mut block = Block {
+                    start: at,
+                    samples: [0.; 256],
+                };
+                block.samples[..samples.len()].copy_from_slice(samples);
+                at += 256;
+                flagged |= e.process(&block, gate(&block)).unwrap().laugh;
+            }
+            yes += usize::from(flagged);
+            n += 1;
+        }
+        let rate = yes as f64 / n.max(1) as f64;
+        eprintln!("ESC streaming {kind}: flagged={yes} n={n} rate={rate:.4}");
+        match kind {
+            "laughing" => assert!(rate >= 0.70, "laughter recall target missed"),
+            "keyboard_typing" | "mouse_click" => assert!(rate <= 0.02, "{kind} flagged above 2%"),
+            "breathing" => assert!(rate <= 0.06, "breathing flagged above 6%"),
+            _ => {}
+        }
+    }
 }

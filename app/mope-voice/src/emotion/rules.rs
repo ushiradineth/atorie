@@ -16,7 +16,7 @@ impl Default for Params {
         Self {
             floor: FLOORS,
             p_min: [0.04, 0.1, 0.03, 0., 0.04],
-            basic_run: 2,
+            basic_run: 3,
         }
     }
 }
@@ -40,7 +40,7 @@ pub(super) struct Rules {
     angry: u8,
     sad: u8,
     basic: u8,
-    laugh_at: Option<u64>,
+    laugh_until: Option<u64>,
     surprise_armed: bool,
 }
 impl Default for Rules {
@@ -54,20 +54,23 @@ impl Default for Rules {
             angry: 0,
             sad: 0,
             basic: 0,
-            laugh_at: None,
+            laugh_until: None,
             surprise_armed: true,
         }
     }
 }
 impl Rules {
-    pub fn update(&mut self, z: [f32; 8], p: [f32; 5]) {
+    /// Folds in an analysed window. `seconds` is the audio time since the previous one, so the
+    /// 1.5 s time constant holds whatever the cadence.
+    pub fn update(&mut self, z: [f32; 8], p: [f32; 5], seconds: f32) {
+        let alpha = 1. - (-seconds.max(0.) / 1.5).exp();
         let s = self.smooth.get_or_insert(z);
         for (s, z) in s.iter_mut().zip(z) {
-            *s += 0.487 * (z - *s);
+            *s += alpha * (z - *s);
         }
         let q = self.prob.get_or_insert(p);
         for (q, p) in q.iter_mut().zip(p) {
-            *q += 0.487 * (p - *q);
+            *q += alpha * (p - *q);
         }
     }
     #[allow(clippy::too_many_arguments)]
@@ -80,16 +83,18 @@ impl Rules {
         params: &Params,
         new_window: bool,
         laughter: Option<f32>,
+        period: u64,
     ) -> Output {
         let previous_mood = self.output.mood;
         if mode == Mode::Model && tune.allow.contains(&Allowed::Laugh) {
+            // Held until the next analysed window plus one second, since windows are sparse.
             if laughter.is_some_and(|p| p > 0.5) {
-                self.laugh_at = Some(at);
+                self.laugh_until = Some(at + period + 16000);
             }
         } else {
-            self.laugh_at = None;
+            self.laugh_until = None;
         }
-        self.output.laugh = self.laugh_at.is_some_and(|t| at.saturating_sub(t) < 16000);
+        self.output.laugh = self.laugh_until.is_some_and(|t| at < t);
         let z = self.smooth.unwrap_or([0.; 8]);
         let pr = self.prob.unwrap_or([0.; 5]);
         let (arousal, valence) = scores(z, mode);

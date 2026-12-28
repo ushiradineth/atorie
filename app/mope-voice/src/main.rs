@@ -131,7 +131,7 @@ fn run(args: Arguments) -> io::Result<()> {
     let mut engine = Engine::new(
         Mouth::default(),
         io::stdout().lock(),
-        move || emotion::Emotion::new(args.model.as_deref()),
+        move || emotion::Emotion::for_run(args.model.as_deref(), args.fast),
         args.fast,
     );
     while !engine.initialized() {

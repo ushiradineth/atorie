@@ -50,7 +50,8 @@ fn cold_start_profile_hype_silence_and_gap_reset() {
         sd: [0.; 8],
     };
     e.load_profile(Some(&p));
-    for start in (32000..64000).step_by(256) {
+    // Basic hype needs three consecutive analysed windows, one a second: four seconds of tone.
+    for start in (32000..96000).step_by(256) {
         output = e.process(&tone(start, 200., 0.1), true);
     }
     let o = output.as_ref().unwrap();
@@ -134,7 +135,7 @@ fn actual_engine_worker_emits_only_protocol_and_drains_before_eof_reset() {
         .unwrap();
     engine.event(Event::Opened).unwrap();
     // Speech, not a tone: the mouth's confirmed-speech gate (Silero) is what reaches emotion.
-    // The committed CMU ARCTIC clip is repeated so two confirmed windows exist.
+    // The committed CMU ARCTIC clip is repeated so three consecutive windows exist for basic hype.
     let clip = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/clips/bdl-0001.wav");
     let speech: Vec<f32> = hound::WavReader::open(clip)
         .unwrap()
@@ -142,7 +143,7 @@ fn actual_engine_worker_emits_only_protocol_and_drains_before_eof_reset() {
         .map(|s| f32::from(s.unwrap()) / 32768.)
         .collect();
     let blocks = speech.len().div_ceil(256);
-    for rep in 0..2 {
+    for rep in 0..4 {
         for i in 0..blocks {
             let mut samples = [0.; 256];
             for (j, x) in samples.iter_mut().enumerate() {
