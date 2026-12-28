@@ -151,8 +151,13 @@ Tested on Windows 11 with OBS 33.0.3, on 2026-12-28. The full list, with each re
 
 **Passed:**
 
-- The overlay shows in OBS as a Browser source. Its exported file shows as a Local File source with Mope closed,
-  and it has no outside links or Google Fonts.
+- In OBS, the overlay is see-through, and a source behind it shows through. Scene and colour changes from the panel
+  show at once, and the Browser source connects.
+- The exported file shows as a Local File source with Mope closed, and it has no outside links or Google Fonts.
+- Tracking: the keyboard-only and mouse-only switches each ignore the other input. Turning both off stops the
+  input program. Ctrl+Alt+F9 stops tracking, and killing `mope.exe` leaves no input program running. When another
+  program holds Ctrl+Alt+F9, the panel reports it.
+- The input program follows real keys and mouse movement: letters reach the block ids, and the mouse moves show.
 - The zip's files match the build, and the three programs have the expected SHA-256.
 - The voice program lists microphones and exits. A recorded speech file opens the mouth in every phrase and
   closes it in every pause. With the emotion file, the model loads with no fault.
@@ -173,7 +178,7 @@ speech through a real microphone is still untested.
 - Unplugging the microphone, changing the default microphone, OBS and Discord sharing it, exclusive mode, and
   blocked microphone access.
 - CPU next to a game, lip sync by eye, and anti-cheat.
-- Keyboard and mouse tracking: Notepad and Minecraft, session lock, device removal, and a game run as administrator.
+- Keyboard and mouse tracking in Notepad and Minecraft, session lock, device removal, and a game run as administrator.
 
 ## Development
 

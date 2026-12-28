@@ -137,4 +137,3 @@ These are not voice checks, but they are still open. Each one with a game needs 
     keys. Unplug the keyboard: the same. This locks the user's desktop, so the person does it.
 25. **[PC] Game as administrator.** Run a game as administrator with tracking on. Check whether the keys reach
     Mope. If they do not, say so: Mope does not ask for elevation.
-</content>
