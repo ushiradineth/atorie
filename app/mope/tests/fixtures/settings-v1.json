@@ -1,0 +1,45 @@
+{
+  "token": "0123456789abcdef0123456789abcdef0123456789abcdef",
+  "config": {
+    "wear": "hoodie",
+    "mood": "sad",
+    "scene": "room",
+    "slant": -7.0,
+    "show": {
+      "cat": 1,
+      "coffee": 1,
+      "lamp": 0,
+      "table": 1,
+      "mouse": 0,
+      "kb": 1
+    },
+    "ambient": "pretend",
+    "sleepAfter": 23,
+    "sensitivity": 1.7,
+    "colors": {
+      "skin": "#123456"
+    }
+  },
+  "presets": {
+    "night": {
+      "wear": "nightcap",
+      "mood": "sad",
+      "scene": "room",
+      "slant": 3.0,
+      "show": {
+        "cat": 1,
+        "coffee": 1,
+        "lamp": 0,
+        "table": 1,
+        "mouse": 0,
+        "kb": 1
+      },
+      "ambient": "pretend",
+      "sleepAfter": 23,
+      "sensitivity": 1.7,
+      "colors": {
+        "skin": "#123456"
+      }
+    }
+  }
+}
