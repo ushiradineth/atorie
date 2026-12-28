@@ -7,7 +7,12 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import vm from 'node:vm';
 import test from 'node:test';
-import { navigate, runShots } from '../tools/shots.mjs';
+import { comparePng, describeDifference, navigate, runShots } from '../tools/shots.mjs';
+
+// Decoded shots may differ by a step of up to 8 on any channel, on at most 200 pixels, and no 4-connected
+// group of differing pixels may exceed 16. Measured noise: 1-6 steps, 2-104 scattered pixels, groups of a few.
+// A recoloured part or a moved edge is one group of 60+ pixels, so it fails even at a 3-step change.
+const TOLERANCE = { maxStep: 8, maxPixels: 200, maxCluster: 16 };
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const exec = promisify(execFile);
@@ -309,13 +314,31 @@ test('browser: match the approved baseline; resets and expressions work', { time
       first = false;
     }
   }
-  const before = path.join(temp, 'before'), after = path.join(temp, 'after');
-  await Promise.all([
-    runShots(before, specs, { root: path.join(temp, 'overlay'), initScript: socketStub }),
-    runShots(after, specs, { initScript: socketStub, finish: exercise }),
-  ]);
-  for (const { name } of specs) assert.deepEqual(await readFile(path.join(after, name + '.png')),
-    await readFile(path.join(before, name + '.png')), `voice-off pixels changed: ${name}`);
+  const shoot = async tag => {
+    const before = path.join(temp, `before${tag}`), after = path.join(temp, `after${tag}`);
+    await Promise.all([
+      runShots(before, specs, { root: path.join(temp, 'overlay'), initScript: socketStub }),
+      runShots(after, specs, { initScript: socketStub, finish: exercise }),
+    ]);
+    return { before, after };
+  };
+  // Fast path: identical bytes. Rendering noise has been seen as a few pixels off by one step, so when any
+  // shot differs by bytes both sides are rendered once more and the retake is judged on decoded pixels.
+  let shots = await shoot('');
+  const differing = [];
+  for (const { name } of specs) {
+    if (!(await readFile(path.join(shots.after, name + '.png'))).equals(await readFile(path.join(shots.before, name + '.png')))) differing.push(name);
+  }
+  if (differing.length) {
+    t.diagnostic(`bytes differed on ${differing.length} shot(s): ${differing.join(', ')}; rendering both sides again`);
+    shots = await shoot('-retake');
+  }
+  const failures = [];
+  for (const { name } of specs) {
+    const result = comparePng(await readFile(path.join(shots.after, name + '.png')), await readFile(path.join(shots.before, name + '.png')), TOLERANCE);
+    if (!result.same) failures.push(`${name}: ${describeDifference({ ...result, ...TOLERANCE })}`);
+  }
+  assert.deepEqual(failures, [], `voice-off pixels changed${differing.length ? ` (bytes differed first on ${differing.length} shot(s), retaken)` : ''}`);
 });
 
 test('browser: the mouth never crosses bridge, eyes or collar, and the head stays under 5 px a frame', { timeout: 180_000 }, async t => {
