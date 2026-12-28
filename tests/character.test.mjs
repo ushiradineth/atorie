@@ -279,11 +279,23 @@ async function exercise({ evalJs, call, origin, navigate }) {
   assert.deepEqual(await evalJs('window.__errs'), [], 'no page errors in character scenarios');
 }
 
-test('browser: all voice-off outfits and scenes match cc92a98; resets and expressions work', { timeout: 60_000 }, async t => {
+// The approved overlay is commit ad87210 in the mope repository and cc92a98 in this one. Use whichever exists here.
+async function approvedBaseline() {
+  for (const ref of ['ad87210', 'cc92a98']) {
+    try {
+      await exec('git', ['cat-file', '-e', `${ref}^{commit}`], { cwd: repo });
+      return ref;
+    } catch {}
+  }
+  throw new Error('approved baseline not found: neither commit ad87210 nor cc92a98 exists in this repository');
+}
+
+test('browser: match the approved baseline; resets and expressions work', { timeout: 60_000 }, async t => {
   const temp = await mkdtemp(path.join(os.tmpdir(), 'mope-character-'));
   t.after(() => rm(temp, { recursive: true, force: true }));
-  // Archive the named baseline into this task's temporary directory, never the other live checkout.
-  const { stdout: archive } = await exec('git', ['archive', 'cc92a98', 'overlay'], { cwd: repo, encoding: 'buffer', maxBuffer: 8 * 1024 * 1024 });
+  // Archive the approved baseline into this task's temporary directory, never the other live checkout.
+  const baseline = await approvedBaseline();
+  const { stdout: archive } = await exec('git', ['archive', baseline, 'overlay'], { cwd: repo, encoding: 'buffer', maxBuffer: 8 * 1024 * 1024 });
   const tar = path.join(temp, 'baseline.tar');
   await writeFile(tar, archive);
   await exec('tar', ['-xf', tar, '-C', temp]);

@@ -89,7 +89,7 @@ details.fold summary:hover{color:var(--ink)}
   <label class="row"><span>Voice</span><input type="checkbox" role="switch" id="voice-on"></label>
   <p class="hint" id="voice-state" role="status">Not connected.</p>
   <p id="voice-fault" class="fault" hidden></p>
-  <p id="voice-mode" class="hint" hidden>Basic mode: only calm and excited. For more moods, unzip sensevoice-small.int8.onnx from the voice pack into the folder with mope-voice.exe, then turn voice off and on.</p>
+  <p id="voice-mode" class="hint" hidden>Basic mode: only calm and excited. For more moods, download the emotion file (see README.txt), name it sensevoice-small.int8.onnx, put it next to mope-voice.exe, then turn voice off and on.</p>
 
   <label class="row"><span>Microphone</span><select id="mic" aria-label="Microphone"></select></label>
   <p class="hint">Speakers can trigger the mouth too. Headphones avoid that.</p>
@@ -118,7 +118,7 @@ details.fold summary:hover{color:var(--ink)}
     <label class="row"><span>Sad</span><input type="checkbox" role="switch" id="allow-sad"></label>
     <label class="row"><span>Surprised</span><input type="checkbox" role="switch" id="allow-surprised"></label>
     <label class="row"><span>Laughter</span><input type="checkbox" role="switch" id="allow-laugh"></label>
-    <p class="hint" id="basic-note" hidden>Happy, angry, sad, surprised and laughter need the voice pack. Basic mode only has hype.</p>
+    <p class="hint" id="basic-note" hidden>Happy, angry, sad, surprised and laughter need the emotion file. Basic mode only has hype.</p>
   </details>
 
   <details class="fold" id="calibration">
@@ -197,7 +197,7 @@ const FAULT_TEXT = {
   busy: 'Another program has the microphone in exclusive mode. Close it, or turn off exclusive mode for this microphone in Windows sound settings.',
   denied: 'Windows will not give Mope the microphone. Allow desktop apps under Settings > Privacy & security > Microphone. Mope keeps trying while voice is on.',
   silent: 'The microphone is open but no sound comes in. Check it is not muted and that it is the one picked in the list below.',
-  model_bad: 'The voice pack could not be read, so Mope uses basic mode. Put a good copy of sensevoice-small.int8.onnx next to mope-voice.exe, or delete it.',
+  model_bad: 'The emotion file could not be read, so Mope uses basic mode. Put a good copy of sensevoice-small.int8.onnx next to mope-voice.exe, or delete it. Then turn voice off and on.',
 };
 // calibration steps in the order the app runs them (section 2 of the voice plan)
 const CALIB = [

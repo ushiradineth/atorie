@@ -1,5 +1,239 @@
 # Mope
 
-Mope is a customizable animated character overlay for OBS, with a local settings panel and optional keyboard and mouse tracking. This baseline was imported from the `mope` project at commit `ad87210`.
+Mope is a cartoon character for live streams. He sits in your OBS scene as a see-through overlay, and you
+change him from a panel inside OBS. He can:
 
-Enter the development shell with `nix develop`. Run the server from `app/` with `cargo run -p mope`. Run the complete format, lint, test, Windows cross-build and overlay check with `nix develop -c ./scripts/check.sh`; the shell provides a pinned Chromium headless browser for picture tests, while an explicit `CHROME` overrides it. The Windows release executables are written to `app/target/windows/x86_64-pc-windows-gnu/release/`.
+- copy your keyboard and mouse while you play, if you turn tracking on,
+- open and close his mouth when you talk, if you turn voice on,
+- change his mood from your voice, if you add the optional emotion file.
+
+Mope is for Windows and OBS. The games it was built around are Minecraft, Valorant and League of Legends,
+but read "Games and anti-cheat" below before you use it in a Riot game.
+
+The voice design is described in [docs/plans/voice.md](docs/plans/voice.md).
+
+## For streamers
+
+### What you get
+
+`mope-windows.zip` holds three programs and a short guide:
+
+| File | What it does |
+|---|---|
+| `mope.exe` | The server. Shows the character, the panel and the export. Keep it running while you stream. |
+| `mope-input.exe` | Keyboard and mouse tracking. Runs only while a tracking switch is on. |
+| `mope-voice.exe` | Microphone and mouth. Runs only while Voice is on. |
+| `README.txt` | The short OBS guide. Read it first. |
+| `licences/` | Licences and attributions for everything inside. |
+
+### Quick start in OBS
+
+1. Unzip the folder anywhere, for example Documents. Double-click `mope.exe`.
+2. A black window opens and prints two lines. Keep it open. Closing it stops Mope.
+3. **Overlay.** In OBS, add a Browser source. Paste the address from the `Overlay (OBS Browser Source):` line.
+   Set the width to 1920 and the height to 1080. Leave the custom CSS empty.
+4. **Panel.** In OBS, go to View > Docks > Custom Browser Docks, name it Mope, and paste the address from the
+   `Panel (OBS Custom Browser Dock):` line. The panel works at a narrow width.
+5. Use the panel to change his outfit, mood, scene, colours and props.
+
+Two panel buttons help here. **Copy OBS URL** copies the overlay address, so you can paste it into OBS
+yourself. **Export file** saves one HTML file. Add it in OBS as a Browser source and tick **Local file**. The
+export runs with Mope closed. It has no voice and no keyboard or mouse.
+
+If Mope says port 4747 is in use, another program has it. Close that program, or start Mope from a command
+prompt with `mope.exe --port 4748` and use the addresses it prints.
+
+### Keyboard and mouse tracking
+
+Tracking is off every time Mope starts. Turn on **Keyboard** or **Mouse** in the panel's Tracking section to
+start `mope-input.exe`. Turning both off stops it. The stop shortcut is **Ctrl+Alt+F9**. If another program
+already uses that shortcut, the panel says so.
+
+Only which key group is pressed leaves the tracking program, as one of a fixed set of block numbers. Mope
+never records or sends the keys themselves.
+
+### Voice setup and calibration
+
+1. In the panel, open **Voice**, turn it on, and choose your microphone with **Microphone**. Use
+   **Refresh microphones** if yours is missing.
+2. Speak. The **Level** meter should move. If the mouth stays shut, raise the level of your microphone in
+   Windows, or lower **Noise gate**. Quieter than the gate, the mouth stays shut.
+3. Use headphones if you can. Speakers can open his mouth too, because the program cannot tell your voice
+   from the game.
+4. **Calibration** is optional and takes about 25 seconds. Stay silent for 3 seconds. Talk normally for 10
+   seconds. Then hold each vowel sound for its whole 2 seconds. The panel names the word: hold the vowel in
+   *father*, *see*, *food*, *bed* and *go*. A quick word fails the step, and that step repeats. Press **Start**
+   to begin, **Cancel** to stop, and **Reset calibration** to go back to the standard setting.
+5. Windows must allow desktop apps to use the microphone (Settings > Privacy & security > Microphone).
+
+Voice is off every time Mope starts. Turning it off stops `mope-voice.exe`, so nothing is listening.
+
+### Mood from voice (optional emotion file)
+
+Mouth movement works without anything else. Mood from voice needs one more file, the emotion model.
+Mope does not download it for you.
+
+1. Download `model.int8.onnx` (about 239 MB) from
+   https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/model.int8.onnx
+2. Check it. Its SHA-256 must be `c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51`.
+   In PowerShell: `Get-FileHash .\model.int8.onnx -Algorithm SHA256`
+3. Rename it to `sensevoice-small.int8.onnx` and put it next to `mope-voice.exe`. In the zip, that is the
+   same folder as `mope.exe`. Then turn Voice off and on in the panel.
+
+Without the file, voice still moves his mouth. His mood changes only between calm and excited. Its
+memory use is about 325 MB while voice is on. That number was measured on a Mac.
+
+### Tuning
+
+All of these are in the panel and apply at once:
+
+| Setting | What it does |
+|---|---|
+| Mouth size | How far the mouth opens for loud speech. |
+| Noise gate | Quieter than this, the mouth stays shut. |
+| Voice sets mood | Off keeps his mood under your manual control. |
+| Sensitivity | How easily voice changes his mood. Higher means more changes. |
+| Hold | How long a mood stays before another can replace it, from 1 to 20 seconds. |
+| Moods from voice | Turn happy, hype, angry, sad, surprised and laughter on or off one by one. |
+
+### How accurate the mood is
+
+<!-- accuracy: begin. Numbers from docs/plans/voice.md section 5, "What these rules score". The owner updates this paragraph. -->
+**Read this before you rely on mood.** Tested on unseen speakers, the mood rules named an emotion in 39% of
+acted clips (actors, CREMA-D), and that emotion was the right one 68% of the time. Neutral speech stayed
+neutral 94% of the time. On TV dialogue (MELD), which is closer to ordinary talk, they named an emotion in
+37% of clips, and it was right 36% of the time; neutral stayed neutral 72% of the time. Balanced accuracy was
+.50 on the acted clips (chance .25) and .35 on the TV clips (chance .20). Only English was tested. So treat
+mood from voice as a rough hint that often misses, not a reading of anyone's feelings. The mouth is a separate
+matter: it follows loudness and vowel shape, and it is not measured by these numbers.
+<!-- accuracy: end -->
+
+### Privacy
+
+- Mope does not record, store, log or send audio, speech, transcripts or key presses.
+- Only numbers leave the voice program: how open the mouth is, the mood and how strong it is, and the level.
+- Mic names are shown only in the panel. They are never sent to the overlay or to exports.
+- Settings are kept in `%APPDATA%\mope`: your token, presets, mic choice and the calibration numbers.
+  Calibration stores numbers only.
+- The server listens on this PC only (127.0.0.1), and it checks a token and the page's origin on every
+  connection.
+- The overlay page loads one font from Google Fonts when OBS shows it. The exported file does not.
+
+### Games and anti-cheat
+
+Riot Games (Valorant, League of Legends) run the Vanguard anti-cheat. Riot publishes no list of approved
+programs, and no statement approving a keyboard and mouse listener like Mope's was found. So no mode of Mope
+is guaranteed in those games. For Valorant and League, use the **exported file** with Mope closed. Never write
+or say that Mope is "Vanguard safe". Test tracking with Minecraft first. Any Riot game is the streamer's own
+decision, after asking Riot support.
+
+Games that run as administrator may not send their input to Mope. Mope does not ask for administrator rights,
+so in that case tracking simply sees nothing from that game.
+
+### Limits
+
+- Mouth: it follows loudness and vowel shape. Typing and mouse clicks mostly leave it shut. Game sound from
+  speakers can open it, so headphones are the real fix.
+- Mood: see the accuracy paragraph above.
+- Timing: estimated from the Mac tests, the mouth moves about 40 ms after the sound at the median, and about
+  80 ms at the 90th percentile. OBS may add its own delay, so the mouth can lead or trail the voice in the
+  stream. A delay setting may come later.
+- The voice checks for Windows are listed in [docs/windows-checklist.md](docs/windows-checklist.md).
+
+## Status
+
+**Voice on Windows: not run yet.** Update this line when the voice checks in
+[docs/windows-checklist.md](docs/windows-checklist.md) pass.
+
+Checked on a Windows 11 PC in OBS, before the voice work: the overlay is see-through (a source behind it shows
+through), live changes and colours show at once, and the Browser source connects. The input program followed
+the keyboard and mouse, the Keyboard and Mouse switches worked, and Ctrl+Alt+F9 stopped it. Still open for
+Windows: the panel as an OBS dock, the exported file as a Local File source, the **Copy OBS URL** button inside
+OBS, and the tracking checks with Notepad and Minecraft. The full list is in
+[docs/windows-checklist.md](docs/windows-checklist.md), with the checks a script can run over SSH marked.
+
+## Development
+
+### Layout
+
+| Path | What it is |
+|---|---|
+| `overlay/` | The character page (three.js r128, vendored). `?stream` is OBS mode. |
+| `overlay/panel.html` | The settings panel. |
+| `app/mope` | The server, settings, export. It contains no input code. |
+| `app/mope-input` | Keyboard and mouse listener. The only place input code may exist. |
+| `app/mope-voice` | Microphone, mouth and emotion. The only place microphone code may exist. |
+| `tools/` | The mock server, screenshot tool and voice templates script. |
+| `tests/` | JavaScript tests: overlay, panel, character and the end-to-end test. |
+| `scripts/` | `check.sh` (everything) and `package.sh` (the Windows download). |
+| `docs/` | The spec, the plans and how the character should look. |
+| `licences/` | Attributions and licence texts shipped in the zip. |
+
+### Commands
+
+Enter the development shell with `nix develop`. It sets up Rust with the Windows target, Node, and a
+Chromium headless browser (`CHROME`).
+
+- Run the server: `cd app && cargo run -p mope`.
+- Work on the overlay with a stand-in for the server: `node tools/mock-server.mjs`, then open the printed URL.
+- Full check: `nix develop -c ./scripts/check.sh`. It runs formatting, Rust tests and clippy, the Windows
+  cross-build and the JavaScript tests, including the end-to-end test.
+- End-to-end test alone: `nix develop -c node --test tests/end-to-end.test.mjs`. It builds `mope` and
+  `mope-voice`, feeds `mope-voice` a WAV through a test-only wrapper, drives the real overlay in Chrome, and
+  checks that the mouth opens in speech, closes in silence and hushes when voice is switched off. It uses a
+  temporary settings folder and a free port, and it checks that nothing is left running. It never opens a
+  microphone.
+- Windows download: `nix develop -c ./scripts/package.sh` builds `dist/mope-windows.zip`. Before it packages
+  anything, it checks the imports of the three programs (see below). To copy the emotion file into
+  `dist/mope/` for your own use, pass its path: `./scripts/package.sh path/to/model.int8.onnx`. It checks the
+  SHA-256 first. The file never goes into the zip, because it has no licence of our own to redistribute.
+
+### Import rules
+
+`scripts/package.sh` fails the build if:
+
+- `mope.exe` or `mope-voice.exe` imports any of the six input APIs (`RegisterRawInputDevices`,
+  `GetRawInputData`, `SetWindowsHookEx`, `GetAsyncKeyState`, `GetKeyboardState`, `RegisterHotKey`),
+- `mope.exe` or `mope-input.exe` imports an audio API (WASAPI, waveIn/waveOut, DirectSound, Media Foundation
+  and their DLLs),
+- any program needs a DLL that is not one of Windows' own, or an import it cannot name, such as a delay-load
+  table.
+
+No DLL beyond Windows' own is needed.
+
+### Voice engine choices
+
+Section numbers refer to [docs/plans/voice.md](docs/plans/voice.md).
+
+- **Capture:** `cpal` in shared mode (so OBS and Discord can use the microphone too), `rubato` to 16 kHz mono.
+  Nothing allocates or locks in the audio callback.
+- **Mouth gate:** Earshot opens quickly and Silero VAD confirms, both embedded. A level gate sits on top.
+- **Mouth shape:** 12 MFCCs against vowel and closed-mouth templates built from CMU ARCTIC. Calibration is
+  optional. Neural viseme models and OVRLipSync were rejected.
+- **Emotion:** voice prosody always, and SenseVoiceSmall (INT8) when the file is present. SenseVoice's
+  output is read only for its emotion and event rows, never decoded to text.
+- **Runtime:** `rten` 0.28, pure Rust, so no `onnxruntime.dll` is needed. It is about 1.5 times slower than
+  ONNX Runtime on the Mac test, and it can be swapped later behind one trait.
+- **Protocol:** one JSON line per message, with only numbers leaving the child. The full protocol is in
+  `docs/SPEC.md`.
+
+### Decisions
+
+- The character and the panel are web pages, the character drawn with three.js r128. There is no GPUI window.
+  The panel docks in OBS as a Custom Browser Dock.
+- The server binds to 127.0.0.1 only, and checks both the token and the Origin header.
+- Tracking is off at every launch, and off means the input program is not running.
+- Input is listen-only: no drivers, no injection, no hooks into game processes, no game memory.
+- The Windows build is a cross-build from macOS. It has not been run on Windows except as listed in Status.
+- Riot games are the streamer's decision, after asking Riot support.
+
+### Licences
+
+Third-party works are listed in `licences/ATTRIBUTIONS.md`: three.js (MIT), Silero VAD (MIT), CMU ARCTIC
+(attribution required) and the Rust crates. The package script writes `THIRD-PARTY-RUST.txt` from the locked
+versions. The optional SenseVoiceSmall model is not included, and its licence is in the same file.
+
+Open items before a public download: the project's own licence is not yet set in this repository, and some
+Rust crates in the build (`rten`, `earshot`, `dasp_sample`) ship no licence file in their packages. The
+package script lists them with their authors and repositories, and their licence texts must be added from
+those repositories.

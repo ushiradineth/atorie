@@ -1,0 +1,343 @@
+#!/usr/bin/env bash
+# Builds the Windows download for the streamer, and checks the programs before anything is packaged.
+#
+#   scripts/package.sh                 builds dist/mope-windows.zip, and the same files unzipped in dist/mope/
+#   scripts/package.sh <model file>    also checks the file's SHA-256 and copies it into dist/mope/ for the
+#                                      owner's own use. The model never goes into the zip: its licence is not
+#                                      ours to redistribute, so the streamer downloads it (see README.md).
+#
+# Needs the nix development shell (cargo, the mingw binutils, node, zip, unzip).
+# Sourcing this file defines the functions without running anything, so check_imports can be used alone.
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+app_dir="$repo_root/app"
+target_dir="$app_dir/target/windows"
+release="$target_dir/x86_64-pc-windows-gnu/release"
+dist="$repo_root/dist"
+pack="$dist/mope"
+zip_path="$dist/mope-windows.zip"
+objdump="${OBJDUMP:-x86_64-w64-mingw32-objdump}"
+
+model_name="sensevoice-small.int8.onnx"
+model_sha256="c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51"
+
+# The six input APIs in docs/plans/mope-v1.md. mope.exe and mope-voice.exe must import none of them.
+input_apis=(RegisterRawInputDevices GetRawInputData SetWindowsHookEx GetAsyncKeyState GetKeyboardState RegisterHotKey)
+# Audio: the DLLs and function prefixes behind WASAPI, waveIn/waveOut, DirectSound and Media Foundation.
+# mope.exe and mope-input.exe must import none of them. mope-voice.exe is the audio program.
+audio_dlls=(winmm.dll dsound.dll mmdevapi.dll avrt.dll audioses.dll msacm32.dll mfplat.dll mfreadwrite.dll)
+audio_prefixes=(xaudio2_ waveIn waveOut mciSendString PlaySound AvSetMmThreadCharacteristics AvRevertMmThreadCharacteristics DirectSoundCreate)
+# DLLs that come with Windows. Anything else (a mingw or MSVC runtime, onnxruntime.dll) fails the check.
+# api-ms-win-* and ext-ms-* are Windows API sets and are always allowed.
+windows_dlls=(kernel32.dll user32.dll advapi32.dll ws2_32.dll ntdll.dll msvcrt.dll ucrtbase.dll userenv.dll
+  bcrypt.dll bcryptprimitives.dll crypt32.dll secur32.dll iphlpapi.dll gdi32.dll shell32.dll shlwapi.dll
+  ole32.dll oleaut32.dll combase.dll rpcrt4.dll propsys.dll wtsapi32.dll winmm.dll dsound.dll mmdevapi.dll
+  avrt.dll audioses.dll msacm32.dll mfplat.dll mfreadwrite.dll)
+
+fail() {
+  echo "package: $*" >&2
+  exit 1
+}
+
+contains() { # contains <needle> <items...>
+  local needle="$1" item
+  shift
+  for item in "$@"; do
+    [ "$item" = "$needle" ] && return 0
+  done
+  return 1
+}
+
+# One line per DLL ("DLL<TAB>name") and per imported function ("SYM<TAB>dll<TAB>name").
+# A delay-load table or an import without a readable name prints a "BAD" line, which fails the check.
+imports_of() {
+  "$objdump" -p "$1" | tr -d '\r' | awk '
+    /^Entry d / && $3 != "0000000000000000" { print "BAD\tdelay-load import table" }
+    /^The Import Tables/ { table = 1; next }
+    /DLL Name:/ { dll = tolower($NF); if (table) print "DLL\t" dll; next }
+    table && /^\t[0-9a-f]+[ \t]/ {
+      name = $NF
+      if (name ~ /^[A-Za-z_][A-Za-z0-9_]*$/) print "SYM\t" dll "\t" name
+      else print "BAD\tunnamed import from " dll
+    }
+  '
+}
+
+# check_imports <exe> <input APIs banned: yes|no> <audio APIs banned: yes|no>
+# Prints what it found. Returns the number of problems.
+check_imports() {
+  local exe="$1" no_input="$2" no_audio="$3" name kind a b problems=0 functions=0
+  local -a dlls=()
+  dlls=()
+  local input_found="" audio_found="" listing
+  name="$(basename "$exe")"
+  listing="$(imports_of "$exe")" || { echo "  FAIL $name: could not read its import table"; return 1; }
+  while IFS=$'\t' read -r kind a b; do
+    case "$kind" in
+      DLL)
+        dlls+=("$a")
+        if [[ "$a" != api-ms-win-* && "$a" != ext-ms-* ]] && ! contains "$a" "${windows_dlls[@]}"; then
+          echo "  FAIL $name: imports $a, which is not a Windows DLL"
+          problems=$((problems + 1))
+        fi
+        if [ "$no_audio" = yes ] && contains "$a" "${audio_dlls[@]}"; then
+          echo "  FAIL $name: imports the audio DLL $a"
+          problems=$((problems + 1))
+        fi
+        ;;
+      SYM)
+        functions=$((functions + 1))
+        if [ "$no_input" = yes ]; then
+          for api in "${input_apis[@]}"; do
+            if [[ "$b" == "$api"* ]]; then
+              input_found="$input_found $b"
+              echo "  FAIL $name: imports the input API $b"
+              problems=$((problems + 1))
+            fi
+          done
+        fi
+        if [ "$no_audio" = yes ]; then
+          for prefix in "${audio_prefixes[@]}"; do
+            if [[ "$b" == "$prefix"* ]]; then
+              audio_found="$audio_found $b"
+              echo "  FAIL $name: imports the audio API $b"
+              problems=$((problems + 1))
+            fi
+          done
+        fi
+        ;;
+      BAD)
+        echo "  FAIL $name: $a${b:+ $b}"
+        problems=$((problems + 1))
+        ;;
+    esac
+  done <<<"$listing"
+  if [ "${#dlls[@]}" -eq 0 ]; then
+    echo "  FAIL $name: no import table found"
+    problems=$((problems + 1))
+  fi
+  # Some DLLs are listed by two import tables; show each once.
+  local -a unique=()
+  local d u seen
+  for d in ${dlls[@]+"${dlls[@]}"}; do
+    seen=no
+    for u in ${unique[@]+"${unique[@]}"}; do [ "$u" = "$d" ] && seen=yes; done
+    [ "$seen" = yes ] || unique+=("$d")
+  done
+  local dll_list="none"
+  if [ "${#unique[@]}" -gt 0 ]; then dll_list="${unique[*]}"; fi
+  echo "$name: $functions imported functions from ${#unique[@]} DLLs: $dll_list"
+  [ "$no_input" = yes ] && echo "  input APIs banned, found: ${input_found:- none}"
+  [ "$no_audio" = yes ] && echo "  audio APIs banned, found: ${audio_found:- none}"
+  return "$problems"
+}
+
+check_all_imports() {
+  local dir="$1" total=0 status
+  status=0; check_imports "$dir/mope.exe" yes yes || status=$?; total=$((total + status))
+  status=0; check_imports "$dir/mope-input.exe" no yes || status=$?; total=$((total + status))
+  status=0; check_imports "$dir/mope-voice.exe" yes no || status=$?; total=$((total + status))
+  [ "$total" -eq 0 ] || fail "$total import check problem(s); nothing was packaged"
+  echo "import checks: PASS"
+}
+
+# Writes THIRD-PARTY-RUST.txt from `cargo metadata` for the Windows target: every crate, its licence
+# expression and the licence files it ships, with each distinct licence text printed once.
+third_party_rust() {
+  local out="$1" meta
+  meta="$(mktemp "${TMPDIR:-/tmp}/mope-meta.XXXXXX")"
+  (cd "$app_dir" && cargo metadata --format-version 1 --locked --filter-platform x86_64-pc-windows-gnu >"$meta") \
+    || { rm -f "$meta"; fail "cargo metadata failed"; }
+  node -e '
+    const fs = require("fs"), path = require("path"), crypto = require("crypto");
+    const meta = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    const members = new Set(meta.workspace_members);
+    const packages = meta.packages.filter(p => !members.has(p.id))
+      .sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
+    const texts = new Map(), missing = [];
+    const noFile = [];
+    const lines = [
+      "Third-party Rust crates in the Windows programs (mope.exe, mope-input.exe, mope-voice.exe).",
+      "Generated by scripts/package.sh from cargo metadata for x86_64-pc-windows-gnu, at the locked versions.",
+      "",
+      "## Crates",
+    ];
+    for (const p of packages) {
+      const licence = p.license || (p.license_file ? `see ${p.license_file}` : "not stated");
+      lines.push(`${p.name} ${p.version}: ${licence}${p.repository ? " (" + p.repository + ")" : ""}`);
+      const dir = path.dirname(p.manifest_path);
+      const files = fs.readdirSync(dir).filter(f => /^(LICEN[CS]E|COPYING|NOTICE)/i.test(f)).sort();
+      if (files.length === 0) {
+        missing.push(`${p.name} ${p.version}`);
+        noFile.push(`${p.name} ${p.version}: ${licence}; authors: ${(p.authors || []).join("; ") || "not stated"}; repository: ${p.repository || "not stated"}`);
+      }
+      for (const f of files) {
+        const text = fs.readFileSync(path.join(dir, f), "utf8");
+        const key = crypto.createHash("sha256").update(text).digest("hex");
+        if (!texts.has(key)) texts.set(key, { text, users: [], file: f });
+        texts.get(key).users.push(`${p.name} ${p.version}`);
+      }
+    }
+    lines.push("", "## Crates with no licence file in the package", "");
+    lines.push(noFile.length ? noFile.join("\n") : "none");
+    if (noFile.length) {
+      lines.push("", "These packages do not include their licence text. Add the text from each repository above,");
+      lines.push("with its copyright notice, before the download is published.");
+    }
+    lines.push("", "## Licence texts", "");
+    for (const { text, users, file } of texts.values()) {
+      lines.push(`---- ${file} (used by: ${users.join(", ")})`, "", text.trimEnd(), "");
+    }
+    fs.writeFileSync(process.argv[2], lines.join("\n") + "\n");
+    console.log(`licences: ${packages.length} crates, ${texts.size} distinct licence texts, ${missing.length} without a licence file`);
+  ' "$meta" "$out" || { rm -f "$meta"; fail "could not write the crate licence list"; }
+  rm -f "$meta"
+}
+
+write_streamer_readme() {
+  cat >"$1" <<'EOF'
+MOPE
+====
+
+Mope is a cartoon character for your OBS scene. You control him from a panel inside OBS.
+Keep the black window from mope.exe open while you stream: closing it stops Mope.
+
+
+1. Start Mope
+-------------
+Unzip this folder anywhere (for example Documents). Double-click mope.exe.
+A black window opens and prints two lines. You copy from them in step 2.
+If it says the port is in use, another program has port 4747. Close that program, or open a
+command prompt in this folder and run: mope.exe --port 4748
+Then use the two addresses it prints.
+
+
+2. Add him to OBS
+-----------------
+a) Overlay: in OBS, Sources > + > Browser. Paste the address from the line that starts with
+   "Overlay (OBS Browser Source):", without that label. Set Width 1920 and Height 1080.
+   Leave Custom CSS empty. He is see-through, so anything behind him shows.
+
+b) Panel: in OBS, View > Docks > Custom Browser Docks. Name it Mope. Paste the address from the
+   line that starts with "Panel (OBS Custom Browser Dock):", without that label. The panel docks
+   in OBS and works at a narrow width.
+
+c) Panel buttons: "Copy OBS URL" copies the overlay address. "Export file" saves one HTML file.
+   In OBS, add that file as a Browser source and tick "Local file". The exported file works with
+   Mope closed, but it has no voice and no keyboard or mouse.
+
+
+3. Voice (optional)
+-------------------
+In the panel, open Voice, turn it on and choose your microphone. Mope opens the microphone only
+while Voice is on, and Voice is off every time Mope starts.
+
+- Headphones are best. Speakers can move his mouth too.
+- Calibration (optional, about 25 seconds): stay silent for 3 seconds, talk normally for 10 seconds.
+  Then hold each vowel sound for its whole 2 seconds: the vowel in father, see, food, bed and go.
+  A quick word fails the step, and that step repeats. "Reset calibration" goes back to the standard setting.
+- Noise gate: quieter than this, the mouth stays shut.
+
+Mood from voice needs one extra file, the emotion model:
+  1. Download this file (about 239 MB):
+     https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/model.int8.onnx
+  2. Check it. Its SHA-256 must be:
+     c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51
+     In PowerShell: Get-FileHash .\model.int8.onnx -Algorithm SHA256
+  3. Rename it to sensevoice-small.int8.onnx and put it in this folder, next to mope-voice.exe.
+     Then turn Voice off and on in the panel.
+
+Without that file, voice still moves his mouth, and his mood only changes between calm and
+excited. While voice is on, Mope uses about 325 MB of memory (measured on a Mac).
+
+
+4. Limits
+---------
+- The mouth opens for speech. Typing and mouse clicks mostly leave it shut.
+- Mood from voice is a rough guess and is often wrong for ordinary talk. Turn off
+  "Voice sets mood" in the panel if you do not want your voice to change him.
+- Game sound from speakers can move his mouth. Headphones fix that.
+- README-full.md in this folder has the numbers behind these limits.
+
+
+5. Privacy
+----------
+- Mope does not record, store or send audio, speech or key presses. Only numbers, such as how
+  open the mouth should be, reach the overlay.
+- Keyboard and mouse tracking is off when Mope starts. It runs only while its Keyboard or Mouse
+  switch is on in the panel.
+- Settings are kept in %APPDATA%\mope. Mope talks only to this PC (127.0.0.1).
+- The overlay page loads one font from Google Fonts when OBS shows it. The exported file does not.
+
+
+6. Games
+--------
+Keyboard and mouse tracking is the part an anti-cheat program may object to. Riot Games
+(Valorant, League of Legends) use the Vanguard anti-cheat, and Riot has not said whether Mope
+is allowed there. For those games, use the exported file with Mope closed. Mope is not
+"Vanguard safe", and nothing in it says so.
+
+
+7. Other things to know
+-----------------------
+- The programs are not code-signed yet, so Windows may show an "unknown publisher" warning.
+- Licences and attributions are in the licences folder.
+EOF
+}
+
+main() {
+  local model="${1:-}" status listing
+  if [ -n "$model" ]; then
+    [ -f "$model" ] || fail "model file not found: $model"
+    model="$(cd "$(dirname "$model")" && pwd)/$(basename "$model")"
+  fi
+  cd "$repo_root"
+  command -v "$objdump" >/dev/null 2>&1 || fail "$objdump not found; run this inside nix develop"
+  command -v zip >/dev/null && command -v node >/dev/null || fail "zip and node are needed; run this inside nix develop"
+
+  if [ -n "$model" ]; then
+    local actual
+    actual="$(shasum -a 256 "$model" | awk '{print $1}')"
+    [ "$actual" = "$model_sha256" ] || fail "model SHA-256 is $actual, expected $model_sha256"
+    echo "model: SHA-256 matches"
+  fi
+
+  echo "building the Windows programs"
+  (cd "$app_dir" && CARGO_TARGET_DIR="$target_dir" cargo build --workspace --release --target x86_64-pc-windows-gnu --locked) \
+    || fail "the Windows build failed"
+  for exe in mope.exe mope-input.exe mope-voice.exe; do
+    [ -f "$release/$exe" ] || fail "missing $release/$exe"
+  done
+
+  check_all_imports "$release"
+
+  rm -rf "$pack" "$zip_path"
+  mkdir -p "$pack/licences"
+  cp "$release/mope.exe" "$release/mope-input.exe" "$release/mope-voice.exe" "$pack/"
+  cp "$repo_root/licences/ATTRIBUTIONS.md" "$repo_root/licences/CMU-ARCTIC-COPYING.txt" \
+    "$repo_root/licences/Silero-VAD-MIT.txt" "$pack/licences/"
+  cp "$repo_root/overlay/vendor/three.LICENSE" "$pack/licences/three.js-MIT.txt"
+  third_party_rust "$pack/licences/THIRD-PARTY-RUST.txt"
+  cp "$repo_root/README.md" "$pack/README-full.md"
+  write_streamer_readme "$pack/README.txt"
+
+  # The zip is made before any model is copied in, so it can never contain one.
+  (cd "$dist" && zip -q -r -X "$zip_path" mope) || fail "zip failed"
+  listing="$(unzip -Z1 "$zip_path")"
+  case "$listing" in
+    *.onnx*) fail "the zip contains a model file; not allowed" ;;
+  esac
+
+  if [ -n "$model" ]; then
+    cp "$model" "$pack/$model_name"
+    echo "copied the model to $pack/$model_name for the owner's use (not in the zip)"
+  fi
+
+  echo "wrote $zip_path"
+  unzip -l "$zip_path"
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  main "$@"
+fi
