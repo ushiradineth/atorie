@@ -718,3 +718,46 @@ fn emotion_scores_are_clamped_at_output_and_the_engine_keeps_running() {
         Some(Message::Mouth { open: 0., .. })
     ));
 }
+
+#[test]
+fn model_mode_survives_source_faults_before_first_open_and_recovers() {
+    for code in [Fault::NoMic, Fault::Busy, Fault::Denied, Fault::Lost] {
+        let (model, _observed, _release) = model_emotion(None);
+        let sink = Sink::default();
+        let mut engine = Engine::new(mouth(), sink.clone(), move || (model, None), false);
+        wait_for(|| {
+            engine.poll().unwrap();
+            engine.initialized()
+        });
+        assert!(sink.messages().is_empty());
+        engine.event(audio::Event::Fault(code)).unwrap();
+        assert_quiet(&sink.messages());
+        assert!(
+            !sink
+                .messages()
+                .iter()
+                .any(|m| matches!(m, Message::Ready { .. }))
+        );
+        engine.event(audio::Event::Opened).unwrap();
+        assert_eq!(
+            sink.messages()
+                .iter()
+                .filter(|m| matches!(
+                    m,
+                    Message::Ready {
+                        emotion: Mode::Model
+                    }
+                ))
+                .count(),
+            1
+        );
+        engine.event(audio::Event::Block(block(0, true))).unwrap();
+        wait_for(|| {
+            engine.poll().unwrap();
+            sink.messages().contains(&Message::Laugh { on: true })
+        });
+        assert!(
+            matches!(sink.messages().iter().rev().find(|m| matches!(m, Message::Mouth { .. })), Some(Message::Mouth { open, .. }) if *open > 0.)
+        );
+    }
+}

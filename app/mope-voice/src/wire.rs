@@ -309,6 +309,11 @@ impl<W: Write> Writer<W> {
             mode,
         }
     }
+    /// Backend initialization establishes validation mode before a stream can open.
+    /// This changes no output; Ready remains tied to an actual stream opening.
+    pub(crate) fn set_mode(&mut self, mode: Mode) {
+        self.mode = mode;
+    }
     pub fn send(&mut self, at: u64, mut m: Message) -> io::Result<bool> {
         if !m.valid() {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "wire_range"));
@@ -390,9 +395,18 @@ impl<W: Write> Writer<W> {
         self.sink.write_all(b"\n")?;
         self.sink.flush()?;
         if let Message::Ready { emotion } = m {
-            self.mode = emotion;
+            self.set_mode(emotion);
         }
-        self.last[slot] = Some((at, m));
+        // Advance periodic deadlines, rather than restarting from the late block's
+        // timestamp. Skip missed ticks instead of sending a catch-up burst.
+        let scheduled = if matches!(m, Message::Meter { .. } | Message::Calib { .. })
+            && let Some((then, _)) = &self.last[slot]
+        {
+            then + at.saturating_sub(*then) / m.period() * m.period()
+        } else {
+            at
+        };
+        self.last[slot] = Some((scheduled, m));
         Ok(true)
     }
     pub fn into_inner(self) -> W {

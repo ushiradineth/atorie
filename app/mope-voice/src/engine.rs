@@ -382,6 +382,7 @@ impl<M: mouth::Processor, W: Write> Engine<M, W> {
             }
             match reply {
                 Reply::Ready(mode, fault) => {
+                    self.writer.set_mode(mode);
                     self.mode = Some(mode);
                     self.ready()?;
                     if let Some(code) = fault {

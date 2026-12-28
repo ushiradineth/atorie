@@ -372,3 +372,58 @@ fn fractional_twelve_db_profiles_survive_rounding_and_command_parsing() {
         assert!(!p.valid(), "accepted an interval below 12 dB");
     }
 }
+
+#[test]
+fn meter_and_calibration_keep_their_cadence_on_256_sample_blocks() {
+    for (period, expected, message) in [
+        (
+            1600,
+            100,
+            Message::Meter {
+                db: -30.,
+                noise: -60.,
+                speech: true,
+            },
+        ),
+        (
+            3200,
+            50,
+            Message::Calib {
+                step: Step::Talk,
+                left: 4.,
+                ok: true,
+            },
+        ),
+    ] {
+        let mut writer = Writer::new(Vec::new(), Mode::Basic);
+        let mut sent = Vec::new();
+        for block in 1..=625 {
+            let at = block * 256;
+            if writer.send(at, message.clone()).unwrap() {
+                sent.push(at);
+            }
+        }
+        assert_eq!(sent.len(), expected);
+        for (i, at) in sent.into_iter().enumerate() {
+            let deadline = 256 + i as u64 * period;
+            assert!(
+                at >= deadline && at < deadline + 256,
+                "sent at {at}, deadline {deadline}"
+            );
+        }
+    }
+}
+#[test]
+fn periodic_messages_skip_missed_deadlines_without_drifting_or_bursting() {
+    let mut writer = Writer::new(Vec::new(), Mode::Basic);
+    let meter = Message::Meter {
+        db: -30.,
+        noise: -60.,
+        speech: true,
+    };
+    assert!(writer.send(256, meter.clone()).unwrap());
+    assert!(writer.send(8000, meter.clone()).unwrap());
+    assert!(!writer.send(8001, meter.clone()).unwrap());
+    assert!(!writer.send(8255, meter.clone()).unwrap());
+    assert!(writer.send(8256, meter).unwrap());
+}
