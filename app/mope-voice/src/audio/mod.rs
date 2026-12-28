@@ -1,7 +1,10 @@
 //! Local microphone and WAV input. Audio samples never leave this module except as blocks.
 use crate::wire::{Fault, Mic};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use rubato::{Fft, FixedSync, Resampler, audioadapter::Adapter};
+use rubato::{
+    Async, FixedAsync, Resampler, SincInterpolationParameters, SincInterpolationType,
+    WindowFunction, audioadapter::Adapter,
+};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -12,11 +15,18 @@ use std::time::{Duration, Instant};
 pub const SAMPLE_RATE: u64 = 16000;
 pub const BLOCK_SIZE: usize = 256;
 const RETRY: Duration = Duration::from_secs(2);
-const RING_SAMPLES: usize = 32768;
-const INVALIDATED: u8 = 1;
-const LOST: u8 = 2;
-const BUSY: u8 = 3;
-const DENIED: u8 = 4;
+const POLL: Duration = Duration::from_millis(4);
+const DEFAULT_POLL: Duration = Duration::from_millis(100);
+const REBUILD_WINDOW: Duration = Duration::from_secs(1);
+const SILENT_AFTER: Duration = Duration::from_secs(3);
+const RING_BYTES: usize = 131072;
+const SIGNAL_INVALIDATED: u8 = 1;
+const SIGNAL_UNAVAILABLE: u8 = 2;
+const SIGNAL_BUSY: u8 = 3;
+const SIGNAL_DENIED: u8 = 4;
+const SIGNAL_XRUN: u8 = 5;
+const SIGNAL_CHANGED: u8 = 6;
+const SIGNAL_REALTIME_DENIED: u8 = 7;
 
 #[derive(Clone, Debug)]
 pub struct Block {
@@ -56,8 +66,151 @@ impl Drop for Stream {
     }
 }
 
+struct Opened<H> {
+    handle: H,
+    spec: CaptureSpecOwned,
+}
+#[derive(Clone, Debug)]
+struct CaptureSpecOwned {
+    rate: usize,
+    channels: usize,
+    format: cpal::SampleFormat,
+    sample_size: usize,
+    id: String,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DeviceEvent {
+    Invalidated,
+    Unavailable,
+    Busy,
+    Denied,
+    Xrun,
+    Changed,
+    RealtimeDenied,
+}
+enum CaptureRead {
+    Idle,
+    Bytes(Vec<u8>),
+    Event(DeviceEvent),
+}
+trait MicBackend {
+    type Handle;
+    fn open(&mut self, requested: &str) -> Result<Opened<Self::Handle>, Fault>;
+    fn read(&mut self, handle: &mut Self::Handle) -> CaptureRead;
+    fn default_id(&mut self) -> Option<String>;
+    fn now(&mut self) -> Duration;
+    fn sleep(&mut self, duration: Duration);
+}
+
+struct CpalBackend {
+    started: Instant,
+}
+struct CpalCapture {
+    _stream: cpal::Stream,
+    consumer: rtrb::Consumer<u8>,
+    signal: Arc<AtomicU8>,
+}
+impl CpalBackend {
+    fn new() -> Self {
+        Self {
+            started: Instant::now(),
+        }
+    }
+}
+impl MicBackend for CpalBackend {
+    type Handle = CpalCapture;
+
+    fn open(&mut self, requested: &str) -> Result<Opened<Self::Handle>, Fault> {
+        let host = cpal::default_host();
+        let device = choose_device(
+            requested,
+            || host.default_input_device(),
+            |id| {
+                id.parse::<cpal::DeviceId>()
+                    .ok()
+                    .and_then(|device_id| host.device_by_id(&device_id))
+            },
+        )
+        .ok_or(if requested == "default" {
+            Fault::NoMic
+        } else {
+            Fault::Lost
+        })?;
+        let id = device.id().map_err(map_fault)?.to_string();
+        let config = device.default_input_config().map_err(map_fault)?;
+        let spec = CaptureSpecOwned {
+            rate: config.sample_rate() as usize,
+            channels: config.channels() as usize,
+            format: config.sample_format(),
+            sample_size: config.sample_format().sample_size(),
+            id,
+        };
+        let (producer, consumer) = rtrb::RingBuffer::<u8>::new(RING_BYTES);
+        let signal = Arc::new(AtomicU8::new(0));
+        let stream =
+            build_capture(&device, config, producer, Arc::clone(&signal)).map_err(map_fault)?;
+        stream.play().map_err(map_fault)?;
+        Ok(Opened {
+            handle: CpalCapture {
+                _stream: stream,
+                consumer,
+                signal,
+            },
+            spec,
+        })
+    }
+
+    fn read(&mut self, handle: &mut Self::Handle) -> CaptureRead {
+        let code = handle.signal.swap(0, Ordering::AcqRel);
+        if code != 0 {
+            let event = match code {
+                SIGNAL_INVALIDATED => DeviceEvent::Invalidated,
+                SIGNAL_UNAVAILABLE => DeviceEvent::Unavailable,
+                SIGNAL_BUSY => DeviceEvent::Busy,
+                SIGNAL_DENIED => DeviceEvent::Denied,
+                SIGNAL_XRUN => DeviceEvent::Xrun,
+                SIGNAL_CHANGED => DeviceEvent::Changed,
+                SIGNAL_REALTIME_DENIED => DeviceEvent::RealtimeDenied,
+                _ => DeviceEvent::Unavailable,
+            };
+            if !matches!(
+                event,
+                DeviceEvent::Xrun | DeviceEvent::Changed | DeviceEvent::RealtimeDenied
+            ) {
+                return CaptureRead::Event(event);
+            }
+        }
+        let mut bytes = Vec::with_capacity(4096);
+        while let Ok(byte) = handle.consumer.pop() {
+            bytes.push(byte);
+        }
+        if bytes.is_empty() {
+            CaptureRead::Idle
+        } else {
+            CaptureRead::Bytes(bytes)
+        }
+    }
+
+    fn default_id(&mut self) -> Option<String> {
+        cpal::default_host()
+            .default_input_device()
+            .and_then(|device| device.id().ok())
+            .map(|id| id.to_string())
+    }
+
+    fn now(&mut self) -> Duration {
+        self.started.elapsed()
+    }
+    fn sleep(&mut self, duration: Duration) {
+        thread::sleep(duration);
+    }
+}
+
 pub fn list_mics() -> Result<Vec<Mic>, Fault> {
-    let host = cpal::default_host();
+    list_mics_from_host(&cpal::default_host())
+}
+
+fn list_mics_from_host(host: &cpal::Host) -> Result<Vec<Mic>, Fault> {
     let default_id = host
         .default_input_device()
         .and_then(|d| d.id().ok())
@@ -110,7 +263,7 @@ pub fn open(options: Options) -> Stream {
         .name("mope-voice-audio".into())
         .spawn(move || match options.source {
             Source::Wav(path) => run_wav(path, options.fast, &tx, &worker_stop),
-            Source::Mic(id) => run_mic(id, &tx, &worker_stop),
+            Source::Mic(id) => run_mic(&id, &tx, &worker_stop, &mut CpalBackend::new()),
         })
         .ok();
     Stream {
@@ -120,141 +273,141 @@ pub fn open(options: Options) -> Stream {
     }
 }
 
-fn run_mic(id: String, tx: &SyncSender<Event>, stop: &AtomicBool) {
-    let mut session = CaptureSession::default();
+/// Why a stream stopped running.
+enum Session {
+    /// The device changed or was invalidated: reopen at once.
+    Rebuild,
+    /// The device failed: report the fault, then wait `RETRY` before reopening.
+    Failed(Fault),
+}
+
+/// The capture loop. `requested` is "default" or a stable device id. A pinned id is
+/// never swapped for another device. Tests drive this same function with a fake backend.
+fn run_mic<B: MicBackend>(
+    requested: &str,
+    tx: &SyncSender<Event>,
+    stop: &AtomicBool,
+    backend: &mut B,
+) {
+    let mut report = Reporter::default();
+    let mut last_rebuild: Option<Duration> = None;
     while !stop.load(Ordering::Acquire) {
-        let host = cpal::default_host();
-        // Keep CPAL's default handle intact so backends with a default-device monitor can
-        // follow route changes. Specific IDs remain pinned and are resolved independently.
-        let device = choose_device(
-            &id,
-            || host.default_input_device(),
-            |requested| {
-                requested
-                    .parse::<cpal::DeviceId>()
-                    .ok()
-                    .and_then(|device_id| host.device_by_id(&device_id))
-            },
-        );
-        let Some(device) = device else {
-            session.fault(
-                tx,
-                if id == "default" {
-                    Fault::NoMic
-                } else {
-                    Fault::Lost
-                },
-            );
-            session.retry(stop);
-            continue;
-        };
-        let opened_id = device.id().ok().map(|device_id| device_id.to_string());
-        let config = match device.default_input_config() {
-            Ok(config) => config,
-            Err(error) => {
-                session.fault(tx, map_fault(error));
-                session.retry(stop);
+        let mut opened = match backend.open(requested) {
+            Ok(opened) => opened,
+            Err(fault) => {
+                if !report.fault(tx, fault) {
+                    return;
+                }
+                backend.sleep(RETRY);
                 continue;
             }
         };
-        let (producer, mut consumer) = rtrb::RingBuffer::<u64>::new(RING_SAMPLES);
-        let signal = Arc::new(AtomicU8::new(0));
-        let build = build_capture(&device, config, producer, Arc::clone(&signal));
-        let stream = match build {
-            Ok(stream) => stream,
-            Err(error) => {
-                session.fault(tx, map_fault(error));
-                session.retry(stop);
-                continue;
-            }
-        };
-        if let Err(error) = stream.play() {
-            session.fault(tx, map_fault(error));
-            session.retry(stop);
-            continue;
-        }
-        if !session.opened(tx) {
-            return;
-        }
-        let rate = config.sample_rate() as usize;
-        let channels = config.channels() as usize;
-        let format = config.sample_format();
-        let mut pipeline = match Pipeline::new(rate, channels, session.next_start) {
+        let mut pipeline = match Pipeline::new(opened.spec.rate, report.next_start) {
             Ok(pipeline) => pipeline,
             Err(_) => {
-                session.fault(tx, Fault::Lost);
-                session.retry(stop);
+                if !report.fault(tx, Fault::Lost) {
+                    return;
+                }
+                backend.sleep(RETRY);
                 continue;
             }
         };
-        let mut silent_since = Instant::now();
+        if tx.send(Event::Opened).is_err() {
+            return;
+        }
+        if report.last_fault.is_some_and(|fault| fault != Fault::None)
+            && !report.fault(tx, Fault::None)
+        {
+            return;
+        }
+        let mut frames = FrameAssembler::default();
+        let mut silent_since = backend.now();
         let mut is_silent = false;
-        let mut last_default_check = Instant::now();
-        loop {
+        let mut next_default_check = backend.now();
+        let session = loop {
             if stop.load(Ordering::Acquire) {
                 return;
             }
-            if session.recovering && session.fault(tx, Fault::None) {
-                session.recovering = false;
-            }
-            match callback_action(signal.swap(0, Ordering::AcqRel)) {
-                CaptureAction::Ignore => {}
-                CaptureAction::Rebuild => break,
-                CaptureAction::Fault(fault) => {
-                    session.fault(tx, fault);
-                    break;
+            if requested == "default" && backend.now() >= next_default_check {
+                next_default_check = backend.now() + DEFAULT_POLL;
+                if default_changed(requested, &opened.spec.id, backend.default_id().as_deref()) {
+                    break Session::Rebuild;
                 }
             }
-            if id == "default" && last_default_check.elapsed() >= Duration::from_millis(250) {
-                last_default_check = Instant::now();
-                let current_id = cpal::default_host()
-                    .default_input_device()
-                    .and_then(|device| device.id().ok())
-                    .map(|device_id| device_id.to_string());
-                if default_changed(&id, opened_id.as_deref(), current_id.as_deref()) {
-                    break;
-                }
-            }
-            let mut samples = Vec::with_capacity(2048);
-            while let Ok(sample) = consumer.pop() {
-                samples.push(sample);
-            }
-            if !samples.is_empty() {
-                if samples
-                    .iter()
-                    .any(|sample| decode_sample(*sample, format) != 0.0)
-                {
-                    silent_since = Instant::now();
-                    if is_silent {
-                        session.fault(tx, Fault::None);
-                        is_silent = false;
+            match backend.read(&mut opened.handle) {
+                CaptureRead::Idle => {}
+                CaptureRead::Event(event) => match event {
+                    DeviceEvent::Xrun | DeviceEvent::Changed | DeviceEvent::RealtimeDenied => {}
+                    DeviceEvent::Invalidated => break Session::Rebuild,
+                    DeviceEvent::Unavailable => break Session::Failed(Fault::Lost),
+                    DeviceEvent::Busy => break Session::Failed(Fault::Busy),
+                    DeviceEvent::Denied => break Session::Failed(Fault::Denied),
+                },
+                CaptureRead::Bytes(bytes) => {
+                    let decoded = frames.push(
+                        &bytes,
+                        opened.spec.sample_size,
+                        opened.spec.channels,
+                        opened.spec.format,
+                    );
+                    if decoded.audible {
+                        silent_since = backend.now();
+                        if is_silent {
+                            is_silent = false;
+                            if !report.fault(tx, Fault::None) {
+                                return;
+                            }
+                        }
                     }
+                    pipeline.push_mono(&decoded.mono, decoded.mono.len(), tx);
                 }
-                pipeline.push_raw(&samples, channels, format, samples.len() / channels, tx);
             }
-            if !is_silent && silent_since.elapsed() >= Duration::from_secs(3) {
-                session.fault(tx, Fault::Silent);
+            if !is_silent && backend.now().saturating_sub(silent_since) >= SILENT_AFTER {
                 is_silent = true;
+                if !report.fault(tx, Fault::Silent) {
+                    return;
+                }
             }
-            thread::sleep(Duration::from_millis(4));
-        }
-        drop(stream);
+            backend.sleep(POLL);
+        };
         if stop.load(Ordering::Acquire) {
             return;
         }
-        session.next_start = pipeline.next_start();
-        // A default device invalidation is expected on endpoint changes. Re-query it;
-        // a specifically selected id is looked up again and is never replaced.
-        session.retry(stop);
+        report.next_start = pipeline.next_start();
+        drop(opened);
+        match session {
+            Session::Rebuild => {
+                // A first rebuild happens at once. A repeat within the window waits and
+                // reports `lost`, so a device that keeps invalidating cannot cause a tight loop.
+                let now = backend.now();
+                let repeated = last_rebuild
+                    .is_some_and(|previous| now.saturating_sub(previous) < REBUILD_WINDOW);
+                last_rebuild = Some(now);
+                if repeated {
+                    if !report.fault(tx, Fault::Lost) {
+                        return;
+                    }
+                    backend.sleep(RETRY);
+                }
+            }
+            Session::Failed(fault) => {
+                if !report.fault(tx, fault) {
+                    return;
+                }
+                backend.sleep(RETRY);
+            }
+        }
     }
 }
 
 fn build_capture(
     device: &cpal::Device,
     config: cpal::SupportedStreamConfig,
-    mut producer: rtrb::Producer<u64>,
+    mut producer: rtrb::Producer<u8>,
     signal: Arc<AtomicU8>,
 ) -> Result<cpal::Stream, cpal::Error> {
+    let format = config.sample_format();
+    let frame_bytes = config.channels() as usize * format.sample_size();
     let stream_config = config.config();
     let callback_signal = Arc::clone(&signal);
     let on_error = move |error: cpal::Error| {
@@ -263,24 +416,32 @@ fn build_capture(
             signal.store(action, Ordering::Release);
         }
     };
-    let format = config.sample_format();
-    let sample_size = format.sample_size();
     device.build_input_stream_raw(
         stream_config,
         format,
         move |data, _| {
-            for bytes in data.bytes().chunks_exact(sample_size) {
-                let mut raw = [0; 8];
-                raw[..sample_size].copy_from_slice(bytes);
-                if producer.push(u64::from_ne_bytes(raw)).is_err() {
-                    callback_signal.store(LOST, Ordering::Release);
-                    break;
-                }
+            let code = push_whole_frames(&mut producer, data.bytes(), frame_bytes);
+            if code != 0 {
+                callback_signal.store(code, Ordering::Release);
             }
         },
         on_error,
         Some(Duration::from_secs(1)),
     )
+}
+
+/// Runs inside the audio callback: no allocation, locks or printing. It copies only whole
+/// frames. If the ring has no room for the whole buffer, the buffer is dropped entirely,
+/// so the bytes the reader sees always stay frame-aligned.
+fn push_whole_frames(producer: &mut rtrb::Producer<u8>, bytes: &[u8], frame_bytes: usize) -> u8 {
+    let whole = bytes.len() / frame_bytes * frame_bytes;
+    if producer.slots() < whole {
+        return SIGNAL_XRUN;
+    }
+    for byte in &bytes[..whole] {
+        let _ = producer.push(*byte);
+    }
+    0
 }
 
 fn run_wav(path: PathBuf, fast: bool, tx: &SyncSender<Event>, stop: &AtomicBool) {
@@ -302,7 +463,7 @@ fn run_wav(path: PathBuf, fast: bool, tx: &SyncSender<Event>, stop: &AtomicBool)
         let _ = tx.send(Event::Fault(Fault::Lost));
         return;
     }
-    let mut pipeline = match Pipeline::new(spec.sample_rate as usize, spec.channels as usize, 0) {
+    let mut pipeline = match Pipeline::new(spec.sample_rate as usize, 0) {
         Ok(pipeline) => pipeline,
         Err(_) => {
             let _ = tx.send(Event::Fault(Fault::Lost));
@@ -376,56 +537,50 @@ fn pace(fast: bool, started: Instant, frames: u64, rate: u32) -> bool {
 }
 
 struct Pipeline {
-    resampler: Fft<f32>,
+    resampler: Option<Async<f32>>,
     input: Vec<Vec<f32>>,
     chunk: usize,
     input_rate: usize,
     source_frames: u64,
+    processed_frames: u64,
     out_samples: Vec<f32>,
     base_start: u64,
     block_start: u64,
     pending: Vec<f32>,
 }
 impl Pipeline {
-    fn new(
-        input_rate: usize,
-        _channels: usize,
-        start: u64,
-    ) -> Result<Self, rubato::ResamplerConstructionError> {
-        let resampler =
-            Fft::<f32>::new(input_rate, SAMPLE_RATE as usize, 1024, 1, FixedSync::Input)?;
-        let chunk = resampler.input_frames_next();
+    fn new(input_rate: usize, start: u64) -> Result<Self, rubato::ResamplerConstructionError> {
+        let chunk = (input_rate / 100).max(1);
+        let resampler = if input_rate == SAMPLE_RATE as usize {
+            None
+        } else {
+            Some(Async::<f32>::new_sinc(
+                SAMPLE_RATE as f64 / input_rate as f64,
+                1.0,
+                &SincInterpolationParameters {
+                    sinc_len: 32,
+                    f_cutoff: Some(0.95),
+                    interpolation: SincInterpolationType::Cubic,
+                    oversampling_factor: 128,
+                    window: WindowFunction::BlackmanHarris2,
+                },
+                chunk,
+                1,
+                FixedAsync::Input,
+            )?)
+        };
         Ok(Self {
             resampler,
             input: vec![vec![0.; chunk]],
             chunk,
             input_rate,
             source_frames: 0,
+            processed_frames: 0,
             out_samples: Vec::with_capacity(2048),
             base_start: start,
             block_start: start,
             pending: Vec::with_capacity(chunk * 2),
         })
-    }
-    fn push_raw(
-        &mut self,
-        samples: &[u64],
-        channels: usize,
-        format: cpal::SampleFormat,
-        valid_frames: usize,
-        tx: &SyncSender<Event>,
-    ) {
-        let mono = samples
-            .chunks_exact(channels)
-            .map(|frame| {
-                frame
-                    .iter()
-                    .map(|value| decode_sample(*value, format))
-                    .sum::<f32>()
-                    / channels as f32
-            })
-            .collect::<Vec<_>>();
-        self.push_mono(&mono, valid_frames, tx);
     }
     fn push_f32(
         &mut self,
@@ -446,7 +601,17 @@ impl Pipeline {
         while self.pending.len() >= self.chunk {
             self.input[0].copy_from_slice(&self.pending[..self.chunk]);
             self.pending.drain(..self.chunk);
-            let Ok(output) = self.resampler.process(
+            self.process_chunk(tx);
+        }
+    }
+    fn process_chunk(&mut self, tx: &SyncSender<Event>) {
+        let processed = self.processed_frames + self.chunk as u64;
+        let valid_processed = processed.min(self.source_frames);
+        let target = self.base_start as usize
+            + ((valid_processed as u128 * SAMPLE_RATE as u128) / self.input_rate as u128) as usize;
+        let already = self.block_start as usize + self.out_samples.len();
+        if let Some(resampler) = &mut self.resampler {
+            let Ok(output) = resampler.process(
                 &rubato::audioadapter_buffers::direct::SequentialSliceOfVecs::new(
                     &self.input,
                     1,
@@ -457,17 +622,23 @@ impl Pipeline {
             ) else {
                 return;
             };
-            let target = self.base_start as usize
-                + ((self.source_frames as u128 * SAMPLE_RATE as u128) / self.input_rate as u128)
-                    as usize;
-            let already = self.block_start as usize + self.out_samples.len();
             let count = target.saturating_sub(already).min(output.frames());
             for i in 0..count {
-                self.out_samples
-                    .push(output.read_sample(0, i).unwrap_or(0.0).clamp(-1.0, 1.0));
+                let sample = output.read_sample(0, i).unwrap_or(0.0);
+                self.out_samples.push(if sample.is_finite() {
+                    sample.clamp(-1.0, 1.0)
+                } else {
+                    0.0
+                });
             }
-            self.emit_blocks(tx);
+        } else {
+            let count = target
+                .saturating_sub(already)
+                .min(valid_processed.saturating_sub(self.processed_frames) as usize);
+            self.out_samples.extend_from_slice(&self.input[0][..count]);
         }
+        self.processed_frames = processed;
+        self.emit_blocks(tx);
     }
     fn emit_blocks(&mut self, tx: &SyncSender<Event>) {
         while self.out_samples.len() >= BLOCK_SIZE {
@@ -485,6 +656,12 @@ impl Pipeline {
         }
     }
     fn finish(&mut self, tx: &SyncSender<Event>) {
+        if !self.pending.is_empty() {
+            self.pending.resize(self.chunk, 0.0);
+            self.input[0].copy_from_slice(&self.pending[..self.chunk]);
+            self.pending.clear();
+            self.process_chunk(tx);
+        }
         let target = self.base_start as usize
             + ((self.source_frames as u128 * SAMPLE_RATE as u128) / self.input_rate as u128)
                 as usize;
@@ -499,6 +676,43 @@ impl Pipeline {
         let rounded = elapsed.div_ceil(BLOCK_SIZE as u64) * BLOCK_SIZE as u64;
         self.block_start
             .max(self.base_start.saturating_add(rounded))
+    }
+}
+
+#[derive(Default)]
+struct FrameAssembler {
+    bytes: Vec<u8>,
+}
+struct DecodedFrames {
+    mono: Vec<f32>,
+    audible: bool,
+}
+impl FrameAssembler {
+    fn push(
+        &mut self,
+        bytes: &[u8],
+        sample_size: usize,
+        channels: usize,
+        format: cpal::SampleFormat,
+    ) -> DecodedFrames {
+        self.bytes.extend_from_slice(bytes);
+        let frame_size = sample_size * channels;
+        let complete_bytes = self.bytes.len() / frame_size * frame_size;
+        let mut mono = Vec::with_capacity(complete_bytes / frame_size);
+        let mut audible = false;
+        for frame in self.bytes[..complete_bytes].chunks_exact(frame_size) {
+            let mut sum = 0.0;
+            for sample in frame.chunks_exact(sample_size) {
+                let mut raw = [0; 8];
+                raw[..sample_size].copy_from_slice(sample);
+                let value = decode_sample(u64::from_ne_bytes(raw), format);
+                audible |= value != 0.0;
+                sum += value;
+            }
+            mono.push(sum / channels as f32);
+        }
+        self.bytes.drain(..complete_bytes);
+        DecodedFrames { mono, audible }
     }
 }
 
@@ -537,66 +751,27 @@ fn fault_for_kind(kind: cpal::ErrorKind) -> Fault {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CaptureAction {
-    Ignore,
-    Rebuild,
-    Fault(Fault),
-}
-
 fn callback_code(kind: cpal::ErrorKind) -> u8 {
     match kind {
-        cpal::ErrorKind::StreamInvalidated => INVALIDATED,
-        cpal::ErrorKind::DeviceNotAvailable => LOST,
-        cpal::ErrorKind::DeviceBusy => BUSY,
-        cpal::ErrorKind::PermissionDenied => DENIED,
-        cpal::ErrorKind::Xrun
-        | cpal::ErrorKind::DeviceChanged
-        | cpal::ErrorKind::RealtimeDenied => 0,
-        _ => LOST,
+        cpal::ErrorKind::StreamInvalidated => SIGNAL_INVALIDATED,
+        cpal::ErrorKind::DeviceNotAvailable => SIGNAL_UNAVAILABLE,
+        cpal::ErrorKind::DeviceBusy => SIGNAL_BUSY,
+        cpal::ErrorKind::PermissionDenied => SIGNAL_DENIED,
+        cpal::ErrorKind::Xrun => SIGNAL_XRUN,
+        cpal::ErrorKind::DeviceChanged => SIGNAL_CHANGED,
+        cpal::ErrorKind::RealtimeDenied => SIGNAL_REALTIME_DENIED,
+        _ => SIGNAL_UNAVAILABLE,
     }
 }
 
-fn callback_action(code: u8) -> CaptureAction {
-    match code {
-        INVALIDATED => CaptureAction::Rebuild,
-        LOST => CaptureAction::Fault(Fault::Lost),
-        BUSY => CaptureAction::Fault(Fault::Busy),
-        DENIED => CaptureAction::Fault(Fault::Denied),
-        _ => CaptureAction::Ignore,
-    }
-}
-
-struct CaptureSession {
+/// Tracks what the loop has reported, so a fault is sent once and a clear is sent once.
+#[derive(Default)]
+struct Reporter {
     next_start: u64,
     last_fault: Option<Fault>,
-    recovering: bool,
-    retry_delay: Duration,
 }
-impl Default for CaptureSession {
-    fn default() -> Self {
-        Self::with_retry(RETRY)
-    }
-}
-impl CaptureSession {
-    fn with_retry(retry_delay: Duration) -> Self {
-        Self {
-            next_start: 0,
-            last_fault: None,
-            recovering: false,
-            retry_delay,
-        }
-    }
-    fn opened(&mut self, tx: &SyncSender<Event>) -> bool {
-        if tx.send(Event::Opened).is_err() {
-            return false;
-        }
-        self.recovering = self.last_fault.is_some_and(|fault| fault != Fault::None);
-        true
-    }
-    fn retry(&self, stop: &AtomicBool) {
-        sleep_retry(stop, self.retry_delay);
-    }
+impl Reporter {
+    /// Sends `fault` unless it is the one already reported. Returns false when the receiver is gone.
     fn fault(&mut self, tx: &SyncSender<Event>, fault: Fault) -> bool {
         if self.last_fault == Some(fault) {
             return true;
@@ -621,55 +796,185 @@ fn choose_device<T>(
         specific(requested)
     }
 }
-fn default_changed(requested: &str, opened: Option<&str>, current: Option<&str>) -> bool {
-    requested == "default" && opened.is_some() && opened != current
+/// True when a stream opened on "default" no longer matches the system default.
+fn default_changed(requested: &str, opened: &str, current: Option<&str>) -> bool {
+    requested == "default" && current != Some(opened)
 }
-fn sleep_retry(stop: &AtomicBool, delay: Duration) {
-    if delay.is_zero() {
-        return;
-    }
-    for _ in 0..20 {
-        if stop.load(Ordering::Acquire) {
-            return;
-        }
-        thread::sleep(delay / 20);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::{Cell, RefCell};
+    use std::collections::VecDeque;
 
+    /// A change the fake device makes when simulated time reaches its entry.
+    #[derive(Clone)]
+    enum Change {
+        Default(Option<String>),
+        Devices(Vec<String>),
+    }
+    struct Read {
+        after: Duration,
+        value: CaptureRead,
+    }
+    /// One open attempt: a driver error, or a stream that yields these reads.
+    enum Attempt {
+        Stream(Vec<Read>),
+        Fail(Fault),
+    }
+    struct FakeCapture {
+        reads: VecDeque<Read>,
+    }
     struct FakeHost {
-        devices: RefCell<Vec<&'static str>>,
-        default: Cell<Option<&'static str>>,
-        next_fault: Cell<Option<Fault>>,
+        devices: Vec<String>,
+        default: Option<String>,
+        attempts: VecDeque<Attempt>,
+        schedule: Vec<(Duration, Change)>,
+        now: Duration,
+        sleeps: Vec<Duration>,
+        opened_ids: Vec<String>,
+        stop: Arc<AtomicBool>,
     }
     impl FakeHost {
-        fn open(&self, requested: &str) -> Result<&'static str, Fault> {
-            let device = choose_device(
-                requested,
-                || self.default.get(),
-                |id| {
-                    self.devices
-                        .borrow()
-                        .iter()
-                        .copied()
-                        .find(|candidate| *candidate == id)
-                },
-            )
-            .ok_or(if requested == "default" {
-                Fault::NoMic
-            } else {
-                Fault::Lost
-            })?;
-            if let Some(fault) = self.next_fault.take() {
-                Err(fault)
-            } else {
-                Ok(device)
+        fn new(devices: &[&str], default: Option<&str>, attempts: Vec<Attempt>) -> Self {
+            Self {
+                devices: devices.iter().map(|id| (*id).to_owned()).collect(),
+                default: default.map(str::to_owned),
+                attempts: attempts.into(),
+                schedule: Vec::new(),
+                now: Duration::ZERO,
+                sleeps: Vec::new(),
+                opened_ids: Vec::new(),
+                stop: Arc::new(AtomicBool::new(false)),
             }
         }
+        fn at(mut self, time: Duration, change: Change) -> Self {
+            self.schedule.push((time, change));
+            self
+        }
+        fn advance(&mut self, by: Duration) {
+            self.now += by;
+            let now = self.now;
+            let mut due = Vec::new();
+            self.schedule.retain(|(at, change)| {
+                if *at <= now {
+                    due.push(change.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+            for change in due {
+                match change {
+                    Change::Default(id) => self.default = id,
+                    Change::Devices(list) => self.devices = list,
+                }
+            }
+        }
+    }
+    impl MicBackend for FakeHost {
+        type Handle = FakeCapture;
+        fn open(&mut self, requested: &str) -> Result<Opened<FakeCapture>, Fault> {
+            let chosen = if requested == "default" {
+                self.default.clone()
+            } else {
+                Some(requested.to_owned())
+            };
+            let chosen = match chosen {
+                Some(id) if self.devices.contains(&id) => id,
+                _ => {
+                    return Err(if requested == "default" {
+                        Fault::NoMic
+                    } else {
+                        Fault::Lost
+                    });
+                }
+            };
+            let Some(attempt) = self.attempts.pop_front() else {
+                self.stop.store(true, Ordering::Release);
+                return Err(Fault::Lost);
+            };
+            match attempt {
+                Attempt::Fail(fault) => Err(fault),
+                Attempt::Stream(reads) => {
+                    self.opened_ids.push(chosen.clone());
+                    Ok(Opened {
+                        handle: FakeCapture {
+                            reads: reads.into(),
+                        },
+                        spec: spec(&chosen),
+                    })
+                }
+            }
+        }
+        fn read(&mut self, handle: &mut FakeCapture) -> CaptureRead {
+            let Some(read) = handle.reads.pop_front() else {
+                self.stop.store(true, Ordering::Release);
+                return CaptureRead::Idle;
+            };
+            self.advance(read.after);
+            read.value
+        }
+        fn default_id(&mut self) -> Option<String> {
+            self.default.clone()
+        }
+        fn now(&mut self) -> Duration {
+            self.now
+        }
+        fn sleep(&mut self, duration: Duration) {
+            self.sleeps.push(duration);
+            self.advance(duration);
+        }
+    }
+
+    fn spec(id: &str) -> CaptureSpecOwned {
+        CaptureSpecOwned {
+            rate: 16_000,
+            channels: 1,
+            format: cpal::SampleFormat::F32,
+            sample_size: 4,
+            id: id.to_owned(),
+        }
+    }
+    fn now_read(value: CaptureRead) -> Read {
+        Read {
+            after: Duration::ZERO,
+            value,
+        }
+    }
+    fn after(time: Duration, value: CaptureRead) -> Read {
+        Read { after: time, value }
+    }
+    /// 640 samples (four 10 ms chunks, two blocks) of a constant, audible level.
+    fn tone() -> CaptureRead {
+        CaptureRead::Bytes(
+            vec![0.5f32; 640]
+                .iter()
+                .flat_map(|v| v.to_ne_bytes())
+                .collect(),
+        )
+    }
+    fn silence(samples: usize) -> CaptureRead {
+        CaptureRead::Bytes(vec![0u8; samples * 4])
+    }
+    /// Runs the real loop against the fake and returns everything it sent.
+    fn run(requested: &str, host: &mut FakeHost) -> Vec<Event> {
+        let (tx, rx) = mpsc::sync_channel(4096);
+        let stop = Arc::clone(&host.stop);
+        run_mic(requested, &tx, &stop, host);
+        rx.try_iter().collect()
+    }
+    fn trace(events: &[Event]) -> Vec<String> {
+        events
+            .iter()
+            .map(|event| match event {
+                Event::Opened => "opened".to_owned(),
+                Event::Fault(fault) => format!("fault:{fault:?}"),
+                Event::Block(block) => format!("block:{}", block.start),
+                Event::End => "end".to_owned(),
+            })
+            .collect()
+    }
+    fn words(list: &[&str]) -> Vec<String> {
+        list.iter().map(|word| (*word).to_owned()).collect()
     }
 
     #[test]
@@ -679,93 +984,259 @@ mod tests {
     }
 
     #[test]
-    fn fake_host_drives_loss_busy_recovery_default_change_and_pinned_choice() {
-        let host = FakeHost {
-            devices: RefCell::new(vec!["mic-a", "mic-b"]),
-            default: Cell::new(Some("mic-a")),
-            next_fault: Cell::new(None),
-        };
-        let (tx, rx) = mpsc::sync_channel(16);
-        let mut session = CaptureSession::with_retry(Duration::ZERO);
-
-        *host.devices.borrow_mut() = vec!["mic-b"];
-        assert_eq!(host.open("mic-a"), Err(Fault::Lost));
-        assert!(session.fault(&tx, Fault::Lost));
-        assert!(matches!(rx.recv().unwrap(), Event::Fault(Fault::Lost)));
-        *host.devices.borrow_mut() = vec!["mic-a", "mic-b"];
-        assert_eq!(host.open("mic-a"), Ok("mic-a"));
-        assert!(session.opened(&tx));
-        assert!(matches!(rx.recv().unwrap(), Event::Opened));
-        assert!(session.recovering);
-        assert!(session.fault(&tx, Fault::None));
-        assert!(matches!(rx.recv().unwrap(), Event::Fault(Fault::None)));
-
-        host.next_fault.set(Some(Fault::Busy));
-        assert_eq!(host.open("mic-a"), Err(Fault::Busy));
-        assert!(session.fault(&tx, Fault::Busy));
-        assert!(matches!(rx.recv().unwrap(), Event::Fault(Fault::Busy)));
-        assert!(session.opened(&tx));
-        assert!(matches!(rx.recv().unwrap(), Event::Opened));
-        assert!(session.fault(&tx, Fault::None));
-        assert!(matches!(rx.recv().unwrap(), Event::Fault(Fault::None)));
-
-        assert_eq!(host.open("default"), Ok("mic-a"));
-        let opened = host.open("default").unwrap();
-        host.default.set(Some("mic-b"));
-        assert_eq!(opened, "mic-a");
-        assert!(default_changed("default", Some(opened), host.default.get()));
-        assert!(!default_changed("mic-a", Some("mic-a"), host.default.get()));
-        assert_eq!(host.open("mic-a"), Ok("mic-a"));
-        *host.devices.borrow_mut() = vec!["mic-b"];
-        assert_eq!(host.open("mic-a"), Err(Fault::Lost)); // Never switch to mic-b.
-
-        for kind in [
-            cpal::ErrorKind::Xrun,
-            cpal::ErrorKind::DeviceChanged,
-            cpal::ErrorKind::RealtimeDenied,
-        ] {
-            assert_eq!(callback_action(callback_code(kind)), CaptureAction::Ignore);
+    fn open_failures_are_reported_retried_and_cleared() {
+        for fault in [Fault::Lost, Fault::Busy, Fault::Denied] {
+            let mut host = FakeHost::new(
+                &["mic-a"],
+                Some("mic-a"),
+                vec![
+                    Attempt::Fail(fault),
+                    Attempt::Stream(vec![now_read(tone())]),
+                ],
+            );
+            let events = run("mic-a", &mut host);
+            let mut want = vec![format!("fault:{fault:?}")];
+            want.extend(words(&["opened", "fault:None", "block:0", "block:256"]));
+            assert_eq!(trace(&events), want);
+            assert_eq!(host.sleeps.first(), Some(&RETRY));
         }
-        assert_eq!(
-            callback_action(callback_code(cpal::ErrorKind::DeviceBusy)),
-            CaptureAction::Fault(Fault::Busy)
-        );
-        assert_eq!(
-            callback_action(callback_code(cpal::ErrorKind::PermissionDenied)),
-            CaptureAction::Fault(Fault::Denied)
-        );
-        assert_eq!(
-            callback_action(callback_code(cpal::ErrorKind::StreamInvalidated)),
-            CaptureAction::Rebuild
-        );
-        assert!(session.fault(&tx, Fault::Silent));
-        assert!(matches!(rx.recv().unwrap(), Event::Fault(Fault::Silent)));
-        assert!(session.fault(&tx, Fault::None));
-        assert!(matches!(rx.recv().unwrap(), Event::Fault(Fault::None)));
-        session.retry(&AtomicBool::new(false));
     }
 
     #[test]
-    fn fault_waits_for_queue_capacity_before_recording_it_as_sent() {
+    fn missing_default_mic_is_nomic_until_one_appears() {
+        let mut host = FakeHost::new(
+            &["mic-a"],
+            None,
+            vec![Attempt::Stream(vec![now_read(tone())])],
+        )
+        .at(RETRY, Change::Default(Some("mic-a".to_owned())));
+        let events = run("default", &mut host);
+        assert_eq!(
+            trace(&events),
+            words(&[
+                "fault:NoMic",
+                "opened",
+                "fault:None",
+                "block:0",
+                "block:256"
+            ])
+        );
+        assert_eq!(host.sleeps.first(), Some(&RETRY));
+    }
+
+    #[test]
+    fn unplugged_pinned_mic_waits_and_never_switches() {
+        let mut host = FakeHost::new(
+            &["mic-a", "mic-b"],
+            Some("mic-b"),
+            vec![
+                Attempt::Stream(vec![
+                    now_read(tone()),
+                    now_read(CaptureRead::Event(DeviceEvent::Unavailable)),
+                ]),
+                Attempt::Stream(vec![now_read(tone())]),
+            ],
+        )
+        .at(
+            Duration::from_secs(1),
+            Change::Devices(vec!["mic-b".to_owned()]),
+        )
+        .at(
+            Duration::from_secs(5),
+            Change::Devices(vec!["mic-a".to_owned(), "mic-b".to_owned()]),
+        );
+        let events = run("mic-a", &mut host);
+        assert_eq!(
+            trace(&events),
+            words(&[
+                "opened",
+                "block:0",
+                "block:256",
+                "fault:Lost",
+                "opened",
+                "fault:None",
+                "block:768",
+                "block:1024",
+            ])
+        );
+        assert_eq!(host.opened_ids, vec!["mic-a", "mic-a"]);
+        assert!(host.now >= Duration::from_secs(6));
+    }
+
+    #[test]
+    fn default_change_rebuilds_at_once_without_a_retry_wait() {
+        let mut host = FakeHost::new(
+            &["mic-a", "mic-b"],
+            Some("mic-a"),
+            vec![
+                Attempt::Stream(vec![after(Duration::from_millis(100), CaptureRead::Idle)]),
+                Attempt::Stream(vec![now_read(tone())]),
+            ],
+        )
+        .at(
+            Duration::from_millis(100),
+            Change::Default(Some("mic-b".to_owned())),
+        );
+        let events = run("default", &mut host);
+        assert_eq!(
+            trace(&events),
+            words(&["opened", "opened", "block:0", "block:256"])
+        );
+        assert_eq!(host.opened_ids, vec!["mic-a", "mic-b"]);
+        assert!(!host.sleeps.contains(&RETRY));
+        assert!(host.now < RETRY);
+    }
+
+    #[test]
+    fn repeated_invalidation_waits_and_reports_lost() {
+        let invalidated = || now_read(CaptureRead::Event(DeviceEvent::Invalidated));
+        let mut host = FakeHost::new(
+            &["mic-a"],
+            Some("mic-a"),
+            vec![
+                Attempt::Stream(vec![invalidated()]),
+                Attempt::Stream(vec![invalidated()]),
+                Attempt::Stream(vec![now_read(tone())]),
+            ],
+        );
+        let events = run("mic-a", &mut host);
+        assert_eq!(
+            trace(&events),
+            words(&[
+                "opened",
+                "opened",
+                "fault:Lost",
+                "opened",
+                "fault:None",
+                "block:0",
+                "block:256",
+            ])
+        );
+        assert_eq!(host.sleeps.iter().filter(|d| **d == RETRY).count(), 1);
+    }
+
+    #[test]
+    fn silence_is_reported_after_three_seconds_and_clears_on_sound() {
+        let mut host = FakeHost::new(
+            &["mic-a"],
+            Some("mic-a"),
+            vec![Attempt::Stream(vec![
+                after(Duration::from_millis(3_100), silence(640)),
+                now_read(CaptureRead::Event(DeviceEvent::Xrun)),
+                now_read(tone()),
+            ])],
+        );
+        let events = run("mic-a", &mut host);
+        assert_eq!(
+            trace(&events),
+            words(&[
+                "opened",
+                "block:0",
+                "block:256",
+                "fault:Silent",
+                "fault:None",
+                "block:512",
+                "block:768",
+                "block:1024",
+            ])
+        );
+    }
+
+    #[test]
+    fn callback_drops_a_whole_buffer_when_the_ring_is_full() {
+        let (mut producer, mut consumer) = rtrb::RingBuffer::<u8>::new(12);
+        assert_eq!(
+            push_whole_frames(&mut producer, &[1, 2, 3, 4, 5, 6, 7, 8], 4),
+            0
+        );
+        // 8 bytes do not fit in the 4 free slots: nothing from this buffer is kept.
+        assert_eq!(push_whole_frames(&mut producer, &[9; 8], 4), SIGNAL_XRUN);
+        // 6 bytes are one whole 4-byte frame plus a partial frame, which is dropped.
+        assert_eq!(
+            push_whole_frames(&mut producer, &[10, 11, 12, 13, 14, 15], 4),
+            0
+        );
+        let kept: Vec<u8> = std::iter::from_fn(|| consumer.pop().ok()).collect();
+        assert_eq!(kept, vec![1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13]);
+    }
+
+    #[test]
+    fn frame_assembler_carries_split_stereo_samples_and_frames() {
+        let mut bytes = Vec::new();
+        for value in [16384i16, -16384, i16::MAX, 0] {
+            bytes.extend_from_slice(&value.to_ne_bytes());
+        }
+        let mut assembler = FrameAssembler::default();
+        let mut pipeline = Pipeline::new(16_000, 0).unwrap();
+        let a = assembler.push(&bytes[..1], 2, 2, cpal::SampleFormat::I16);
+        let b = assembler.push(&bytes[1..3], 2, 2, cpal::SampleFormat::I16);
+        assert!(a.mono.is_empty() && b.mono.is_empty());
+        let c = assembler.push(&bytes[3..5], 2, 2, cpal::SampleFormat::I16);
+        let d = assembler.push(&bytes[5..], 2, 2, cpal::SampleFormat::I16);
+        assert_eq!(c.mono.len(), 1);
+        assert!(c.mono[0].abs() < 0.0001);
+        assert_eq!(d.mono.len(), 1);
+        assert!((d.mono[0] - 0.5).abs() < 0.001);
+        assert_eq!(pipeline.pending, Vec::<f32>::new());
+        let (tx, _rx) = mpsc::sync_channel(1);
+        pipeline.push_mono(&c.mono, c.mono.len(), &tx);
+        pipeline.push_mono(&d.mono, d.mono.len(), &tx);
+        assert_eq!(pipeline.source_frames, 2);
+        assert_eq!(pipeline.pending, vec![c.mono[0], d.mono[0]]);
+    }
+
+    #[test]
+    fn sinc_chunks_are_under_ten_ms_and_impulse_delay_is_bounded() {
+        for rate in [16_000usize, 44_100, 48_000] {
+            let (tx, rx) = mpsc::sync_channel(128);
+            let mut pipeline = Pipeline::new(rate, 0).unwrap();
+            assert!(pipeline.chunk <= rate / 100);
+            let mut input = vec![0.0; rate];
+            input[0] = 1.0;
+            pipeline.push_mono(&input, input.len(), &tx);
+            pipeline.finish(&tx);
+            let out = rx
+                .try_iter()
+                .flat_map(|event| match event {
+                    Event::Block(block) => block.samples.to_vec(),
+                    _ => Vec::new(),
+                })
+                .collect::<Vec<_>>();
+            let peak = out
+                .iter()
+                .enumerate()
+                .max_by(|(_, a), (_, b)| a.abs().total_cmp(&b.abs()))
+                .map(|(index, _)| index)
+                .unwrap();
+            // The sinc filter delays an impulse by a few output samples at most.
+            assert!(peak <= 8, "impulse delay at {rate}Hz was {peak} samples");
+        }
+    }
+
+    #[test]
+    fn reporter_sends_each_fault_once_and_waits_for_queue_capacity() {
         let (tx, rx) = mpsc::sync_channel(1);
-        let mut session = CaptureSession::with_retry(Duration::ZERO);
+        let mut report = Reporter::default();
         tx.send(Event::Opened).unwrap();
         let reader = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(10));
             assert!(matches!(rx.recv().unwrap(), Event::Opened));
             assert!(matches!(rx.recv().unwrap(), Event::Fault(Fault::Lost)));
+            assert!(rx.recv().is_err());
         });
-        assert!(session.fault(&tx, Fault::Lost));
+        assert!(report.fault(&tx, Fault::Lost));
+        assert!(report.fault(&tx, Fault::Lost));
+        assert_eq!(report.last_fault, Some(Fault::Lost));
+        drop(tx);
         reader.join().unwrap();
-        assert_eq!(session.last_fault, Some(Fault::Lost));
     }
 
     #[test]
     fn block_clock_increases_across_reopened_pipelines() {
         let (tx, rx) = mpsc::sync_channel(64);
-        let mut first = Pipeline::new(16_000, 1, 0).unwrap();
+        let mut first = Pipeline::new(16_000, 0).unwrap();
         let input = vec![0.1; first.chunk * 5];
-        first.push_f32(&input, 1, input.len(), &tx);
+        first.push_mono(&input, input.len(), &tx);
         let events = rx.try_iter().collect::<Vec<_>>();
         assert!(!events.is_empty());
         let last_start = match events.last().unwrap() {
@@ -774,9 +1245,9 @@ mod tests {
         };
         let second_start = first.next_start();
         assert!(second_start > last_start);
-        let mut second = Pipeline::new(16_000, 1, second_start).unwrap();
+        let mut second = Pipeline::new(16_000, second_start).unwrap();
         let input = vec![0.1; second.chunk * 5];
-        second.push_f32(&input, 1, input.len(), &tx);
+        second.push_mono(&input, input.len(), &tx);
         let first_after_reopen = rx.try_recv().unwrap();
         assert!(matches!(first_after_reopen, Event::Block(block) if block.start > last_start));
     }
