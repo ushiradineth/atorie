@@ -7,7 +7,12 @@ use crate::tracking::Live;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+const LIST_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -210,7 +215,7 @@ pub struct Voice {
     program: PathBuf,
     model: PathBuf,
     runner: Mutex<Runner>,
-    listing: Mutex<Runner>,
+    listing: Mutex<Option<JoinHandle<()>>>,
     live: Arc<Live>,
     settings: Arc<Mutex<Settings>>,
     path: PathBuf,
@@ -260,8 +265,14 @@ impl Voice {
                 &args,
                 16384,
                 || {
-                    lock(&self.live.voice).on = true;
+                    let fault = json!({"t":"fault","code":"none"});
+                    {
+                        let mut state = lock(&self.live.voice);
+                        state.on = true;
+                        state.fault = fault.clone();
+                    }
                     self.live.publish_state();
+                    self.live.emit(Audience::PanelOnly, fault);
                 },
                 move |line| receive(&live, &saved, &path, line),
                 move || {
@@ -303,32 +314,58 @@ impl Voice {
         lock(&self.runner).send(&json!({"t":"calibrate","op":op}).to_string())
     }
     pub fn list(&self) -> Result<(), String> {
-        let mut runner = lock(&self.listing);
+        let mut listing = lock(&self.listing);
+        if listing.as_ref().is_some_and(|job| !job.is_finished()) {
+            return Ok(());
+        }
+        if let Some(job) = listing.take() {
+            let _ = job.join();
+        }
         let live = self.live.clone();
         let settings = self.settings.clone();
-        let mut received = false;
-        runner
-            .start(
-                &self.program,
-                &["--list".into()],
-                16384,
-                || {},
-                move |line| {
-                    if received {
-                        return;
+        let program = self.program.clone();
+        *listing = Some(
+            thread::Builder::new()
+                .name("mope-mics".into())
+                .spawn(move || {
+                    let mut runner = Runner::default();
+                    let received = Arc::new(AtomicBool::new(false));
+                    let seen = received.clone();
+                    let output = live.clone();
+                    let started = runner.start(
+                        &program,
+                        &["--list".into()],
+                        16384,
+                        || {},
+                        move |line| {
+                            if seen.load(Ordering::SeqCst) {
+                                return;
+                            }
+                            if let Some(Message::Mics { list }) = Message::parse(line) {
+                                seen.store(true, Ordering::SeqCst);
+                                let selected = lock(&settings).mic.clone();
+                                let mut state = lock(&output.voice);
+                                state.mics = list;
+                                output.emit(Audience::PanelOnly, mics(&state, &selected));
+                            }
+                        },
+                        || {},
+                    );
+                    let error = if started.is_err() {
+                        Some("microphone list could not start")
+                    } else if !runner.wait(LIST_TIMEOUT) {
+                        Some("microphone list timed out")
+                    } else if !received.load(Ordering::SeqCst) {
+                        Some("microphone list returned no valid response")
+                    } else {
+                        None
+                    };
+                    if let Some(message) = error {
+                        live.emit(Audience::PanelOnly, json!({"t":"error","message":message}));
                     }
-                    if let Some(Message::Mics { list }) = Message::parse(line) {
-                        received = true;
-                        let selected = lock(&settings).mic.clone();
-                        let mut state = lock(&live.voice);
-                        state.mics = list;
-                        live.emit(Audience::PanelOnly, mics(&state, &selected));
-                    }
-                },
-                || {},
-            )
-            .map_err(|_| "microphone list could not start".to_string())?;
-        runner.stop();
+                })
+                .map_err(|_| "microphone list could not start".to_string())?,
+        );
         Ok(())
     }
 }
@@ -392,7 +429,9 @@ fn receive(live: &Live, saved: &Mutex<Settings>, path: &std::path::Path, line: &
 impl Drop for Voice {
     fn drop(&mut self) {
         lock(&self.runner).stop();
-        lock(&self.listing).stop();
+        if let Some(job) = lock(&self.listing).take() {
+            let _ = job.join();
+        }
     }
 }
 

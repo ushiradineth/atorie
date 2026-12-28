@@ -147,7 +147,14 @@ mod processes {
         }
     }
     fn collect(rx: &mut broadcast::Receiver<Event>, done: impl Fn(&[Event]) -> bool) -> Vec<Event> {
-        let end = Instant::now() + Duration::from_secs(3);
+        collect_for(rx, Duration::from_secs(3), done)
+    }
+    fn collect_for(
+        rx: &mut broadcast::Receiver<Event>,
+        timeout: Duration,
+        done: impl Fn(&[Event]) -> bool,
+    ) -> Vec<Event> {
+        let end = Instant::now() + timeout;
         let mut got = vec![];
         while !done(&got) && Instant::now() < end {
             match rx.try_recv() {
@@ -181,6 +188,129 @@ mod processes {
                     .into()
             })
             .collect()
+    }
+
+    #[test]
+    fn regression_slow_list_finishes_without_blocking_panel_commands() {
+        let f = Fixture::new(
+            r#"
+if [ "$1" = '--list' ]; then
+ sleep 0.7
+ echo '{"t":"mics","list":[{"id":"invented-slow","name":"Invented Device","default":true}]}'
+ exit 0
+fi
+cat >/dev/null
+"#,
+        );
+        let mut rx = f.app.subscribe();
+        let started = Instant::now();
+        f.send(json!({"t":"mics"}));
+        f.send(json!({"t":"set","patch":{"voiceHold":6}}));
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "listing blocked the message handler"
+        );
+        let events = collect(&mut rx, |g| g.iter().any(|e| tag(e) == "mics"));
+        assert!(started.elapsed() >= Duration::from_millis(650));
+        assert!(events.iter().any(|e| tag(e) == "config"));
+        let mics = events.iter().find(|e| tag(e) == "mics").unwrap();
+        assert_eq!(mics.audience, Audience::PanelOnly);
+        assert!(mics.text.contains("invented-slow"));
+        assert!(!events.iter().any(|e| tag(e) == "error"));
+        assert!(f.app.snapshot(Role::Overlay)[1].contains("\"voice\":false"));
+    }
+
+    #[test]
+    fn regression_list_without_valid_output_reports_panel_error() {
+        for body in ["exit 0", "echo invalid; exit 1"] {
+            let f = Fixture::new(body);
+            let mut rx = f.app.subscribe();
+            f.send(json!({"t":"mics"}));
+            let events = collect(&mut rx, |g| g.iter().any(|e| tag(e) == "error"));
+            assert_eq!(events.len(), 1);
+            assert_eq!(events[0].audience, Audience::PanelOnly);
+            assert!(!events[0].text.contains("timed out"));
+        }
+    }
+
+    #[test]
+    fn regression_hung_list_times_out_with_panel_error() {
+        let f = Fixture::new("exec sleep 30");
+        let mut rx = f.app.subscribe();
+        let started = Instant::now();
+        f.send(json!({"t":"mics"}));
+        assert!(started.elapsed() < Duration::from_millis(500));
+        let events = collect_for(&mut rx, Duration::from_secs(5), |g| {
+            g.iter().any(|e| tag(e) == "error")
+        });
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].audience, Audience::PanelOnly);
+        assert!(events[0].text.contains("timed out"));
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    fn fault_recovery(mic_change: bool) {
+        let fault = if mic_change { "no_mic" } else { "lost" };
+        let f = Fixture::new(&format!(
+            r#"
+if [ -f healthy ]; then
+ echo '{{"t":"ready","emotion":"basic"}}'
+else
+ echo '{{"t":"fault","code":"{fault}"}}'
+fi
+cat >/dev/null
+"#
+        ));
+        let mut rx = f.app.subscribe();
+        f.send(json!({"t":"voice","on":true}));
+        collect(&mut rx, |g| {
+            g.iter()
+                .any(|e| tag(e) == "fault" && e.text.contains(fault))
+        });
+        if !mic_change {
+            f.send(json!({"t":"voice","on":false}));
+            assert!(
+                f.app
+                    .snapshot(Role::Panel)
+                    .iter()
+                    .any(|s| s.contains(fault))
+            );
+            drain(&mut rx);
+        }
+        std::fs::write(f.dir.join("healthy"), "").unwrap();
+        if mic_change {
+            f.send(json!({"t":"mic","id":"invented-fixed"}));
+        } else {
+            f.send(json!({"t":"voice","on":true}));
+        }
+        let events = collect(&mut rx, |g| g.iter().any(|e| tag(e) == "ready"));
+        let fault_events: Vec<_> = events.iter().filter(|e| tag(e) == "fault").collect();
+        assert_eq!(fault_events.len(), 1);
+        assert_eq!(fault_events[0].audience, Audience::PanelOnly);
+        assert_eq!(
+            serde_json::from_str::<Value>(&fault_events[0].text).unwrap(),
+            json!({"t":"fault","code":"none"})
+        );
+        let snapshot = f.app.snapshot(Role::Panel);
+        let current: Value = serde_json::from_str(
+            snapshot
+                .iter()
+                .find(|s| serde_json::from_str::<Value>(s).unwrap()["t"] == "fault")
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(current["code"], "none");
+        assert!(snapshot[1].contains("\"voice\":true"));
+    }
+
+    #[test]
+    fn regression_fault_clears_on_off_on() {
+        fault_recovery(false);
+    }
+
+    #[test]
+    fn regression_fault_clears_on_mic_change() {
+        fault_recovery(true);
     }
 
     #[test]

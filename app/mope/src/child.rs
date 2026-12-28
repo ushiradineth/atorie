@@ -110,17 +110,23 @@ impl Runner {
                 r.stdin.take();
             }
         }
-        if let Some(reader) = self.reader.take() {
-            let deadline = Instant::now() + Duration::from_millis(500);
-            while !reader.is_finished() && Instant::now() < deadline {
-                thread::sleep(Duration::from_millis(5));
-            }
-            if !reader.is_finished()
-                && let Some(r) = lock(&self.running).as_ref()
-            {
-                let _ = lock(&r.child).kill();
-            }
-            let _ = reader.join();
+        self.wait(Duration::from_millis(500));
+    }
+
+    /// Wait for natural completion without closing stdin; kill and reap on timeout.
+    pub fn wait(&mut self, timeout: Duration) -> bool {
+        let Some(reader) = self.reader.take() else {
+            return true;
+        };
+        let deadline = Instant::now() + timeout;
+        while !reader.is_finished() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
         }
+        let finished = reader.is_finished();
+        if !finished && let Some(r) = lock(&self.running).as_ref() {
+            let _ = lock(&r.child).kill();
+        }
+        let _ = reader.join();
+        finished
     }
 }
