@@ -369,11 +369,37 @@ function faceRoom() {
   return gaps;
 }
 
+// Each mood must read at the level the voice usually sends. `tilt` is how far the upper lip's corners sit
+// above its middle, in the mouth's own units: positive is a smile. Idle and talking, on every frame.
+function moodShapes() {
+  buddy.render = () => {};
+  const tilt = () => buddy.mouthCheck().tilt;
+  const results = {};
+  for (const [mood, level] of [['happy', .5], ['happy', 1], ['hype', .5], ['hype', 1], ['laugh', 1],
+    ['angry', .3], ['angry', .5], ['angry', 1], ['surprised', .5], ['surprised', 1]]) {
+    buddy.hush(); buddy.apply({ wear: 'none', scene: 'over', mood: 'auto', sleepAfter: 0, ambient: 'rest', voiceMouth: 1 });
+    buddy.mouse(.5, .5); window.__advance(2000);
+    if (mood === 'laugh') buddy.laugh(true, level); else buddy.voiceMood(mood, level);
+    window.__advance(1500);
+    const { pixels: { width, height }, inside } = buddy.mouthCheck();
+    const result = { width, height, inside, idle: tilt(), highest: -9 };
+    for (const open of [.15, .5, 1, 0]) for (let shape = 0; shape < 5; shape++) {
+      buddy.mouth(open, [0, 1, 2, 3, 4].map(i => +(i === shape)));
+      for (let i = 0; i < 6; i++) {
+        window.__advance(16);
+        result.highest = Math.max(result.highest, tilt());
+      }
+    }
+    results[`${mood} ${level}`] = result;
+  }
+  return results;
+}
+
 test('browser: the mouth morphs without jumps, stays clear of the glasses and barely moves the head', { timeout: 120_000 }, async t => {
   const temp = await mkdtemp(path.join(os.tmpdir(), 'mope-morph-'));
   t.after(() => rm(temp, { recursive: true, force: true }));
   const rest = "buddy.apply({scene:'over',sleepAfter:0,ambient:'rest'});buddy.blink(false);";
-  let moves, gaps;
+  let moves, gaps, moods;
   await runShots(temp, [
     { name: 'smile', query: '?stream', js: rest, advance: 3000 },
     { name: 'closed', query: '?stream', js: `${rest}buddy.mouth(0,[1,0,0,0,0]);`, advance: 3000 },
@@ -382,6 +408,7 @@ test('browser: the mouth morphs without jumps, stays clear of the glasses and ba
     finish: async ({ evalJs }) => {
       moves = await evalJs(`(${continuity.toString()})()`);
       gaps = await evalJs(`(${faceRoom.toString()})()`);
+      moods = await evalJs(`(${moodShapes.toString()})()`);
     },
   });
   // only the antialiased edge of the two builds of the same arc may differ
@@ -398,6 +425,26 @@ test('browser: the mouth morphs without jumps, stays clear of the glasses and ba
   }
   assert.ok(moves.neutral.headY <= .07, `plain talk lifted the head ${moves.neutral.headY.toFixed(3)}`);
   for (const [mood, gap] of Object.entries(gaps)) assert.ok(gap >= 2.4, `${mood}: only ${gap.toFixed(1)} px of skin under the glasses`);
+  const shown = n => n.toFixed(3);
+  for (const name of ['angry 0.3', 'angry 0.5', 'angry 1']) {
+    const angry = moods[name];
+    assert.ok(Math.max(angry.idle, angry.highest) <= 0, `${name}: the corners turned up (${shown(angry.idle)}, ${shown(angry.highest)})`);
+  }
+  for (const name of ['angry 0.5', 'angry 1']) assert.ok(moods[name].idle < -.03, `${name}: the corners are not down (${shown(moods[name].idle)})`);
+  for (const name of ['surprised 0.5', 'surprised 1']) {
+    const o = moods[name], ratio = o.width / o.height;
+    assert.ok(Math.max(o.idle, o.highest) < 0, `${name}: the upper line still smiles (${shown(o.idle)}, ${shown(o.highest)})`);
+    assert.ok(ratio > .8 && ratio < 1.25, `${name}: not a round o (${o.width.toFixed(1)} x ${o.height.toFixed(1)})`);
+    assert.ok(o.width < moods['happy 0.5'].width, `${name}: the o is not small`);
+  }
+  assert.ok(moods['happy 0.5'].idle > .02, 'happy keeps its smile');
+  for (const name of ['hype 1', 'laugh 1']) {
+    const big = moods[name], happy = moods['happy 1'];
+    assert.ok(big.width >= happy.width * 1.5 && big.height >= happy.height * 1.5,
+      `${name}: ${big.width.toFixed(1)} x ${big.height.toFixed(1)} is not clearly bigger than happy`);
+    assert.ok(big.inside, `${name}: neither teeth nor tongue show`);
+  }
+  assert.ok(moods['hype 0.5'].width >= moods['happy 0.5'].width * 1.5, 'hype reads as more than a smile at .5');
 });
 
 // The approved overlay is commit ad87210 in the mope repository and cc92a98 in this one. Use whichever exists here.

@@ -517,7 +517,11 @@ opening and Mouth size 100%.
 - `open` drives the opening and is eased by 20 ms, so m, b and p close. Width and the five weights ease more slowly (about
   75 ms), so vowels flow.
 - Moods bend the talking mouth's corners: sad arches both lips, angry arches and squares it and shows gritted teeth, happy and
-  hype turn the corners up. After a phrase (0.6 s without sound) a mood shows its own mouth. Only laugh, hype and surprised are big.
+  hype turn the corners up. After a phrase (0.6 s without sound) a mood shows its own mouth.
+- The voice usually sends a mood at `level` .5, so the mouth takes a mood's shape early: fully at .33 for angry, .42 for
+  surprised, .63 for hype and .71 for laugh. Angry's corners are down from .25. Surprised is a small round o.
+- Only hype and laugh are big: at `level` 1 about 1.7 times the happy mouth, with teeth and tongue. For them the glasses sit
+  up to about 8 px higher to keep skin above the mouth.
 - Teeth and tongue grow out from under the lips only when the opening has room for them.
 - **Mouth size** (`voiceMouth`). `mope-voice` sends `open` times this setting. The overlay reads the setting from `config`,
   divides it out again (up to 1) and scales the drawing: 0.45 of the added size at 30%, 0.61 at 50%, 1.3 at 200%.

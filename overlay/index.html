@@ -351,7 +351,7 @@ const buddy=window.buddy={
 let wearing='shu',who='mope',mood='auto',over=false,demo=null,touched=false;
 const character=window.MOPE_CHARACTER;
 const voice={on:false,open:0,v:[1,0,0,0,0],mood:'neutral',level:0,laugh:false,laughLevel:1,
-  mouth:0,wide:0,shape:[1,0,0,0,0],said:0,speak:0,frown:0,gape:0,chuckle:0,talk:0,follow:0,tilt:0,phrase:0,lastOpen:0,enabled:true};
+  mouth:0,wide:0,shape:[1,0,0,0,0],moods:{happy:0,surprised:0,hype:0,angry:0,laugh:0},said:0,speak:0,frown:0,gape:0,chuckle:0,talk:0,follow:0,tilt:0,phrase:0,lastOpen:0,enabled:true};
 // The panel's Mouth size. The voice program already multiplies `open` by it, so the overlay divides it
 // out again (up to 1) and scales the drawing instead.
 let mouthSize=1;
@@ -504,7 +504,7 @@ function tick(){
   // clumsy bits: glasses slide while typing, then get pushed back up
   oops*=Math.exp(-dt*2.6);mug.rotation.z=Math.sin(oops*18)*oops*.16;
   if(push>0){push-=dt;if(push<.45)slip=ease(slip,0,16,dt);}else if(slip>.55&&t-inp.kt>.55&&!hands[0].k.userData.down&&s.sleep<.3)push=.95;
-  const sl=Math.min(1,Math.max(slip,s.sleep*.8,s.sad*.3));B.glasses.position.y=ease(B.glasses.position.y,B.gy+expression.lift*.035-sl*.09,14,dt);B.glasses.rotation.z=ease(B.glasses.rotation.z,-.03-sl*.08-oops*.08,14,dt);B.glasses.rotation.x=sl*.12;
+  const sl=Math.min(1,Math.max(slip,s.sleep*.8,s.sad*.3));B.glasses.position.y=ease(B.glasses.position.y,B.gy+expression.lift*.035+Math.max(voice.moods.hype,voice.moods.laugh)*.085-sl*.09,14,dt);B.glasses.rotation.z=ease(B.glasses.rotation.z,-.03-sl*.08-oops*.08,14,dt);B.glasses.rotation.x=sl*.12;
   cloud.visible=s.sad>.03;cloud.scale.setScalar(Math.max(.001,s.sad));cloud.position.set(B.g.position.x-1.25+Math.sin(ct)*.08,3.05,-.9);
   drops.forEach(d=>{const f=(ct*1.2+d.userData.o)%1;d.position.set(d.userData.x,-.35-f*1.1,0)});
   zs.forEach((z,i)=>{const f=(ct*.28+i/3)%1;z.visible=s.sleep>.5;z.position.set(1.35+f*.7+Math.sin(f*7)*.1,1.9+f*1.3,-.6);z.scale.setScalar(.18+f*.32);z.material.opacity=Math.min(1,f*5,(1-f)*3)});
@@ -519,12 +519,14 @@ function tick(){
 function settle(a,b,dt,k=16){const n=ease(a,b,k,dt);return Math.abs(n-b)<.0001?b:n}
 // Mouth shapes in the mouth's own plane, measured from the smile's anchor: w half width, a sag of the
 // upper line below the corners (negative is a frown), h opening, c the height the drawing is centred on.
+// `gain`: the voice usually sends a mood at .5, so the mouth takes its shape well before level 1 and a
+// half-strength mood is not mistaken for the smile. Angry's corners are already down at .25.
 const MOOD_MOUTHS={
-  happy:{w:.11,a:.065,h:.078,teeth:0,tongue:.8,grit:0},
-  surprised:{w:.085,a:-.055,h:.14,teeth:0,tongue:0,grit:0},
-  hype:{w:.14,a:.04,h:.125,teeth:1,tongue:1,grit:0},
-  angry:{w:.125,a:-.04,h:.092,teeth:1,tongue:0,grit:1},
-  laugh:{w:.145,a:.045,h:.13,teeth:1,tongue:1,grit:0},
+  happy:{gain:1,w:.11,a:.065,h:.078,teeth:0,tongue:.8,grit:0},
+  surprised:{gain:2.4,w:.066,a:-.065,h:.13,c:-.07,teeth:0,tongue:0,grit:0}, // a round little o
+  hype:{gain:1.6,w:.205,a:.055,h:.188,teeth:1,tongue:1,grit:0},
+  angry:{gain:3,w:.125,a:-.095,h:.092,teeth:1,tongue:0,grit:1},
+  laugh:{gain:1.4,w:.21,a:.055,h:.2,teeth:1,tongue:1,grit:0},
 };
 function mouthShape(dt,face){
   const {happy,hype,angry,surprised}=expression,laugh=voice.chuckle,raw=spoken();
@@ -534,6 +536,9 @@ function mouthShape(dt,face){
   voice.shape=voice.shape.map((n,i)=>settle(n,voice.v[i],dt,14));
   voice.said=raw>.08?.6:Math.max(0,voice.said-dt);
   voice.speak=settle(voice.speak,voice.said>0?1:0,dt,10);
+  // how far each mood has taken the mouth, eased again so a steep gain cannot make it jump
+  const felt={happy,surprised,hype,angry,laugh},k=voice.moods;
+  for(const n in k)k[n]=settle(k[n],Math.min(1,felt[n]*MOOD_MOUTHS[n].gain),dt,12);
   // while voice is on, the closed mouth is whichever face he would be wearing
   voice.frown=settle(voice.frown,face==='frown'?1:0,dt,14);
   voice.gape=settle(voice.gape,face==='open'?1:0,dt,14);
@@ -541,23 +546,26 @@ function mouthShape(dt,face){
   const m={w:.075+talk.width,a:.075+talk.sag,h:talk.height,teeth:talk.teeth,tongue:talk.tongue,grit:0,square:0,c:-.0375};
   // A mood only bends the talking mouth's corners. Sad arches both lips, angry arches the upper one
   // and squares the corners; closed, a full frown is exactly the sad face's arc.
-  const sad=voice.frown,speak=voice.speak,up=Math.max(happy,hype)*speak,cross=angry*speak,startled=surprised*speak;
+  const sad=voice.frown,speak=voice.speak,up=Math.max(k.happy,k.hype)*speak,cross=k.angry*speak,startled=k.surprised*speak;
   const bend=(a,c,k)=>{m.a+=(a-m.a)*k;m.c+=(c-m.c)*k};
-  m.w+=sad*.015+up*.008+cross*.01;
-  m.a+=up*.015-startled*.04;
-  m.h=Math.max(m.h,startled*.045);
-  m.teeth=Math.max(m.teeth,cross,hype*speak*.8);
-  m.square=cross;
-  bend(-.03-.6*m.h,-.0375-.1*m.h,cross*.9);
+  m.w+=sad*.015+up*.008+cross*.01+(.075-m.w)*startled*.5;
+  m.a+=up*.015;
+  m.h=Math.max(m.h,startled*.055);
+  // startled, the upper line stops smiling and arches
+  m.a+=(Math.min(m.a,-.35*m.h)-m.a)*startled;
+  m.teeth=Math.max(m.teeth,cross,k.hype*speak*.8);
+  m.square=cross*.6;
+  bend(-.03-.6*m.h,-.0375-.1*m.h,cross);
   bend(-.09+(.05-.8*m.h)*open,.045*(1-open)-(.0275+.4*m.h)*open,sad);
   // between phrases the mood has its own mouth
   const size=Math.sqrt(character.mouthScale(mouthSize)),quiet=1-speak;
   const toward=(to,k)=>{if(k<=0)return;for(const n in to)m[n]+=(to[n]-m[n])*k};
-  const mood=(name,k)=>{const q=MOOD_MOUTHS[name],h=q.h*size;toward({...q,w:.075+(q.w-.075)*size,h,c:-.0375,square:q.grit},k)};
+  const mood=(name,part)=>{const {gain,...q}=MOOD_MOUTHS[name];
+    toward({...q,w:.075+(q.w-.075)*size,h:q.h*size,c:q.c??-.0375,square:q.grit*.6},k[name]*part)};
   // the round face for keyboard hype and fumbles; a voice mood of hype has its own grin
   toward({w:.095,a:-.1,h:.2,teeth:0,tongue:0,grit:0,square:0,c:-.05},voice.gape*quiet*(1-Math.min(1,hype*3)));
-  mood('happy',happy*quiet);mood('surprised',surprised*quiet);mood('hype',hype*quiet);mood('angry',angry*quiet);
-  mood('laugh',laugh);
+  for(const n of ['happy','surprised','hype','angry'])mood(n,quiet);
+  mood('laugh',1);
   return m;
 }
 const smooth=(a,b,n)=>{const k=Math.max(0,Math.min(1,(n-a)/(b-a)));return k*k*(3-2*k)};
@@ -565,7 +573,8 @@ const smooth=(a,b,n)=>{const k=Math.max(0,Math.min(1,(n-a)/(b-a)));return k*k*(3
 function drawMouth(m){
   const b=m.a+m.h,corner=m.c+b/2,open=Math.min(1,m.h/.05),round=1-.55*m.square,qTop=(.5+.4*open*Math.max(0,Math.min(1,m.a/.03)))*round,qLow=(.5+.08*open)*round;
   // teeth and tongue grow out from under the lips, and only once there is room to read them
-  const teeth=m.teeth*smooth(.035,.072,m.h)*.062,tongue=Math.min(m.h*.65,m.tongue*smooth(.05,.11,m.h)*.075);
+  // (the big mood grins, taller than any talking mouth, get more of both)
+  const big=Math.max(0,m.h-.155),teeth=m.teeth*smooth(.035,.072,m.h)*(.062+.5*big),tongue=Math.min(m.h*.65,m.tongue*smooth(.05,.11,m.h)*(.075+1.1*big));
   const xs=[],top=[],low=[];let high=-9,deep=9;
   for(let i=0;i<=MN;i++){const u=-Math.cos(Math.PI*i/MN),s=Math.max(0,1-u*u);
     xs[i]=m.w*u;top[i]=corner-m.a*s**qTop;low[i]=corner-b*s**qLow;high=Math.max(high,top[i]);deep=Math.min(deep,low[i])}
@@ -589,7 +598,7 @@ function changed(mesh){mesh.geometry.attributes.position.needsUpdate=true;mesh.g
 function animateVoice(B,t,dt,shut,face){
   const {happy,hype,angry,surprised}=expression,still=calm.matches;
   voice.chuckle=settle(voice.chuckle,voice.laugh?voice.laughLevel:0,dt);
-  const laugh=voice.chuckle,shape=mouthShape(dt,face),felt=Math.max(happy,hype,angry,surprised,laugh);
+  const laugh=voice.chuckle,shape=mouthShape(dt,face),felt=Math.max(happy,hype,angry,surprised,laugh,...Object.values(voice.moods));
   voice.talk=settle(voice.talk,Math.max(spoken(),laugh),dt,22);
   voice.follow=settle(voice.follow,voice.talk,dt,7);
   voice.tilt=settle(voice.tilt,spoken()>.08?Math.sin(voice.phrase*2.4)*.045:0,dt,6);
@@ -763,7 +772,10 @@ buddy.mouthCheck=()=>{
   const mouth=projectedGeometry(V.mouth),guards=mouthGuards(buddies.mope,mouth,false),violations=[];
   const clearance={bridge:guards.bridge.bottom-mouth.top,eyes:guards.eyes.bottom-mouth.top,glasses:guards.glasses.bottom-mouth.top,collar:mouth.bottom-guards.collar.top};
   for(const name of ['bridge','eyes','glasses','collar'])if(clearance[name]<-1e-7)violations.push(name);
+  // how far the upper lip's corners sit above its middle (positive is a smile), and whether teeth or tongue show
+  const lip=V.lips[0].geometry.attributes.position,row=i=>{let y=0;for(let k=0;k<MR;k++)y+=lip.getY(i*MR+k);return y/MR};
   return {visible,mouth,guards,clearance,violations,
+    tilt:(row(0)+row(MN))/2-row(MN/2),inside:V.teeth.visible||V.tongue.visible,
     pixels:{width:(mouth.right-mouth.left)*ren.domElement.width/2,height:(mouth.top-mouth.bottom)*ren.domElement.height/2},
     method:'Projected triangles and ink, clipped to the actual mouth width; visible front collar, glasses and active eyes.'};
 };
