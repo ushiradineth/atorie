@@ -1,6 +1,11 @@
 // End to end on the dev machine: the real `mope` server, the real `mope-voice` child fed a WAV file,
-// and the real overlay page in headless Chrome. Checks that the mouth opens during speech, closes in
-// silence and goes back to neutral when voice is switched off, and that voice is not running when off.
+// and the real overlay page in headless Chrome. Checks that the mouth follows the voice messages, opens in
+// speech, closes in silence and goes back to neutral when voice is switched off, and that voice is not running when off.
+//
+// Timing comes from what the programs report, not from a fixed offset after `ready`. The overlay's mouth
+// messages and the panel's meter messages are timed on the page's own clock, "page time": the sum of rendered
+// frame intervals, each capped at 50 ms the way the overlay caps its own step. On a busy machine frames are
+// slower, so wall time stretches, but the page's response and the windows below stay in page time.
 //
 // Test-only pieces, never shipped: a shell wrapper named `mope-voice` in a temp folder, which mope
 // starts instead of the real one. It drops mope's microphone arguments and runs the real `mope-voice`
@@ -27,6 +32,14 @@ const chromePath = process.env.CHROME || [
 
 const VALID_MOODS = ['neutral', 'happy', 'hype', 'angry', 'sad', 'surprised'];
 const SILENCE_MS = 2000;
+
+// Bounds, all in page time (seconds of rendered page time, see the header).
+const SPEAKING = 0.08; // the overlay's own "speaking" level: a mouth message above this is an open mouth
+const SHUT = 0.02; // a mouth this small is drawn closed
+const FOLLOW = 0.5; // how long the page's mouth may take to reach a new message; its ease settles in about 0.2 s
+const SETTLE = 1.0; // kept sampling this long after that, so "stays closed" is seen over a span
+const TRACK = 0.02; // how far the page's mouth may be from the message it follows once FOLLOW has passed
+const WAIT = 30_000; // wall-clock limit on any sampling loop, so a stuck page fails instead of hanging
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -128,15 +141,26 @@ async function waitFor(check, { timeout = 10_000, every = 25, what = 'condition'
   }
 }
 
-// Logs every WebSocket message in the page, tagged by which socket it came from, with the page's clock.
+// Logs every WebSocket message in the page, tagged by which socket it came from, with both clocks:
+// wall time (`at`) and page time (`pt`). Page time advances only while frames are drawn, as the overlay's
+// own voice ease does, so the page's mouth and the messages are compared on the same clock.
 const LOG_SOCKETS = `(() => {
+  let pageTime = 0;
+  let last = null;
+  const frame = t => {
+    if (last !== null) pageTime += Math.min(0.05, (t - last) / 1000);
+    last = t;
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
   const Native = window.WebSocket;
   window.__log = [];
+  window.__pageTime = () => pageTime;
   window.WebSocket = function (url, protocols) {
     const role = String(url).includes('role=panel') ? 'panel' : 'overlay';
     const ws = protocols === undefined ? new Native(url) : new Native(url, protocols);
-    ws.addEventListener('open', () => window.__log.push({ at: Date.now(), role, open: true }));
-    ws.addEventListener('message', e => window.__log.push({ at: Date.now(), role, data: String(e.data) }));
+    ws.addEventListener('open', () => window.__log.push({ at: Date.now(), pt: pageTime, role, open: true }));
+    ws.addEventListener('message', e => window.__log.push({ at: Date.now(), pt: pageTime, role, data: String(e.data) }));
     return ws;
   };
   window.WebSocket.prototype = Native.prototype;
@@ -200,6 +224,43 @@ async function startChrome(profile) {
   };
 }
 
+const unit = n => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 1;
+
+// The overlay's mouth messages that arrived in page time [from, to]. Each one is checked against the protocol,
+// so a malformed message fails here rather than looking like a page bug.
+function mouthMessages(log, from, to = Infinity) {
+  return log.filter(e => e.role === 'overlay' && e.m.t === 'mouth' && e.pt >= from && e.pt <= to).map(e => {
+    const { open, v } = e.m;
+    const sum = Array.isArray(v) ? v.reduce((a, b) => a + b, 0) : NaN;
+    assert.ok(unit(open) && Array.isArray(v) && v.length === 5 && v.every(unit) && Math.abs(sum - 1) <= 0.011,
+      `invalid mouth message ${JSON.stringify(e.m)}`);
+    return e;
+  });
+}
+
+// What the overlay was told, from its mouth messages: speech runs from the first open message to the last one,
+// and the mouth is closed from the first message of the final run that stays at or below SPEAKING. The last
+// message must say closed. Null until the messages say so.
+function mouthWindows(msgs) {
+  if (msgs.length === 0 || msgs.at(-1).m.open !== 0) return null;
+  const lastOpen = msgs.findLastIndex(e => e.m.open > SPEAKING);
+  if (lastOpen < 0) return null;
+  return { first: msgs.find(e => e.m.open > SPEAKING), last: msgs[lastOpen], closed: msgs[lastOpen + 1] };
+}
+
+// The page follows the messages: once a message has had FOLLOW of page time, the page's mouth is where it says.
+// Returns the samples that do not, so a failure shows the time and the values.
+function notFollowing(samples, msgs) {
+  return samples.filter(s => {
+    let latest;
+    for (const e of msgs) {
+      if (e.pt > s.pt) break;
+      latest = e;
+    }
+    return latest !== undefined && s.pt - latest.pt >= FOLLOW && Math.abs(s.mouth - latest.m.open) > TRACK;
+  });
+}
+
 test('real mope and mope-voice on a WAV drive the overlay mouth, and voice off stops everything', {
   skip: process.platform === 'win32' && 'runs on the dev machine only',
   timeout: 240_000,
@@ -228,8 +289,6 @@ test('real mope and mope-voice on a WAV drive the overlay mouth, and voice off s
   const silence = Buffer.alloc(SILENCE_MS * 32);
   const wav = path.join(root, 'speech-then-silence.wav');
   await writeFile(wav, wavOf(Buffer.concat([speech, silence])));
-  const speechMs = speech.length / 32;
-  const totalMs = speechMs + SILENCE_MS;
 
   // The program mope runs as `mope-voice` sits beside mope, so mope is copied into a temp folder with it.
   const bin = path.join(root, 'bin');
@@ -272,100 +331,138 @@ test('real mope and mope-voice on a WAV drive the overlay mouth, and voice off s
   // The panel's socket is opened from the page, so its Origin is the server's own.
   await evalJs(`window.__panel = new WebSocket("ws://127.0.0.1:${port}/ws?token=${token}&role=panel")`);
   await waitFor(async () => evalJs('window.__log.some(e => e.role === "panel" && e.open)'), { what: 'panel socket open' });
-  const panelLog = () => evalJs('window.__log.filter(e => e.role === "panel" && e.data).map(e => ({ at: e.at, m: JSON.parse(e.data) }))');
-  const state = async () => (await panelLog()).filter(e => e.m.t === 'state').at(-1)?.m;
-  await waitFor(async () => (await state()) !== undefined, { what: 'panel state' });
-  assert.equal((await state()).voice, false, 'voice must be off at launch');
+  const messagesOf = role => evalJs(`window.__log.filter(e => e.role === ${JSON.stringify(role)} && e.data)`
+    + '.map(e => ({ at: e.at, pt: e.pt, role: e.role, m: JSON.parse(e.data) }))');
+  const panelState = async () => (await messagesOf('panel')).filter(e => e.m.t === 'state').at(-1)?.m;
+  await waitFor(async () => (await panelState()) !== undefined, { what: 'panel state' });
+  assert.equal((await panelState()).voice, false, 'voice must be off at launch');
+
+  // One reading of the page's mouth, and its page time, taken in the same frame.
+  const POSE = '(() => { const p = window.buddy.picture().pose; return { mouth: p.mouth, mood: p.mood, level: p.level, pt: window.__pageTime() }; })()';
+  // Samples the page's mouth (what OBS would draw) until `done` says so. `done` gets its own wall-clock cap.
+  async function sampleUntil(samples, done, what) {
+    const until = Date.now() + WAIT;
+    for (;;) {
+      samples.push(await evalJs(POSE));
+      if (await done()) return;
+      if (Date.now() > until) throw new Error(`timed out sampling: ${what}`);
+    }
+  }
+  // The overlay's own record of voice being switched off, after `from`. Only that message hushes the mouth.
+  const overlayOff = from => waitFor(async () => (await messagesOf('overlay')).find(e => e.m.t === 'state' && e.m.voice === false && e.pt >= from),
+    { timeout: 5000, what: 'overlay to hear voice off' });
 
   // Turn voice on, and wait for mope-voice to say it has opened the WAV.
   await evalJs('window.__panel.send(JSON.stringify({ t: "voice", on: true }))');
-  const ready = await waitFor(async () => (await panelLog()).find(e => e.m.t === 'ready'), { timeout: 20_000, what: 'mope-voice ready' });
-  const t0 = ready.at;
+  const ready = await waitFor(async () => (await messagesOf('panel')).find(e => e.m.t === 'ready'), { timeout: 20_000, what: 'mope-voice ready' });
   assert.ok(['model', 'basic'].includes(ready.m.emotion), `unexpected emotion mode: ${ready.m.emotion}`);
 
-  // Sample the page's own mouth (what OBS would draw) until the WAV has finished and a little more.
-  const samples = [];
-  while (Date.now() - t0 < totalMs + 500) {
-    const [mouth, mood, level] = await evalJs('(() => { const p = window.buddy.picture().pose; return [p.mouth, p.mood, p.level]; })()');
-    samples.push({ t: Date.now() - t0, mouth, mood, level });
-  }
+  // Run 1: sample until the messages say the mouth closed after speech and the page has had time to follow.
+  const readyWall = Date.now();
+  const run1 = [];
+  await sampleUntil(run1, async () => {
+    const w = mouthWindows(mouthMessages(await messagesOf('overlay'), ready.pt));
+    if (w) return run1.at(-1).pt >= w.closed.pt + FOLLOW + SETTLE;
+    return Date.now() - readyWall > 15_000; // no closing message in 15 s: stop and let the checks below say what is missing
+  }, 'the WAV to play and the mouth to close');
+  const msgs1 = mouthMessages(await messagesOf('overlay'), ready.pt);
+  const w1 = mouthWindows(msgs1);
+  assert.ok(msgs1.some(e => e.m.open > SPEAKING), 'the mouth was never open: the overlay heard no speech');
+  assert.ok(w1, 'the overlay was not told the mouth closed after the speech (the last mouth message is open or none closes it)');
 
-  // Voice off: the child must be gone before `state` says voice is off.
-  await evalJs('window.__panel.send(JSON.stringify({ t: "voice", on: false }))');
-  await waitFor(async () => (await state())?.voice === false, { timeout: 5000, what: 'state voice false' });
-  assert.deepEqual(processesMentioning(`--wav ${wav}`), [], 'mope-voice still running after voice was switched off');
-  const after = [];
-  for (let i = 0; i < 12; i++) {
-    const [mouth, mood, level] = await evalJs('(() => { const p = window.buddy.picture().pose; return [p.mouth, p.mood, p.level]; })()');
-    after.push({ mouth, mood, level });
-    await new Promise(resolve => setTimeout(resolve, 40));
-  }
-
-  // Mood messages: each one must be a valid mood with an in-range level, or there are none. The test does not
-  // judge which mood it is; that accuracy is measured elsewhere (docs/plans/voice.md, section 5).
-  const messages = await panelLog();
-  for (const { m } of messages.filter(e => e.m.t === 'mood')) {
-    assert.ok(VALID_MOODS.includes(m.mood), `invalid mood ${JSON.stringify(m)}`);
-    assert.ok(m.level >= 0 && m.level <= 1, `mood level out of range ${JSON.stringify(m)}`);
-  }
-  const faults = messages.filter(e => e.m.t === 'fault').map(e => e.m.code);
-  const meter = messages.filter(e => e.m.t === 'meter');
-
-  // Timeline, in ms from the WAV start: speech runs 0 to speechMs, silence after it.
-  const mouthIn = (from, to) => samples.filter(s => s.t >= from && s.t <= to).map(s => s.mouth);
-  const speechMouth = mouthIn(300, speechMs - 300);
-  const silenceMouth = mouthIn(speechMs + 1000, totalMs);
-  const openShare = speechMouth.filter(m => m > 0.08).length / speechMouth.length;
+  // Open in speech: between the first and last open message, the page's mouth is open and tracks the messages.
+  const speechRun = run1.filter(s => s.pt >= w1.first.pt + 0.3 && s.pt <= w1.last.pt - 0.3);
+  const speechMouth = speechRun.map(s => s.mouth);
+  const openShare = speechMouth.filter(m => m > SPEAKING).length / speechMouth.length;
   const peak = Math.max(...speechMouth);
-  const silencePeak = Math.max(...silenceMouth);
-  t.diagnostic(`samples ${samples.length}; speech ${speechMs} ms; mouth open ${(openShare * 100).toFixed(0)}% of speech, peak ${peak.toFixed(2)}; silence peak ${silencePeak.toFixed(3)}`);
-  t.diagnostic(`faults ${JSON.stringify(faults)}; moods ${messages.filter(e => e.m.t === 'mood').length}; meter ${meter.length}; ready ${ready.m.emotion}`);
-
   assert.ok(speechMouth.length > 20, 'too few samples during speech');
   assert.ok(openShare >= 0.2, `mouth open for only ${(openShare * 100).toFixed(0)}% of speech`);
   assert.ok(peak >= 0.3, `mouth peaked at only ${peak.toFixed(2)} during speech`);
-  assert.ok(silenceMouth.length > 10, 'too few samples during silence');
-  assert.ok(silencePeak < 0.05, `mouth still open in silence (peak ${silencePeak.toFixed(3)})`);
 
-  // The audio path really ran: the panel's meter heard speech in the speech part and none in the silence.
-  const heard = meter.filter(e => e.m.speech && e.at - t0 >= 300 && e.at - t0 <= speechMs - 300).length;
-  const heardSilence = meter.filter(e => e.m.speech && e.at - t0 >= speechMs + 1000 && e.at - t0 <= totalMs).length;
+  // Closed in silence: once the messages say closed, the page's mouth closes within FOLLOW and stays closed.
+  const quiet = run1.filter(s => s.pt >= w1.closed.pt + FOLLOW);
+  const silencePeak = Math.max(...quiet.map(s => s.mouth));
+  assert.ok(quiet.length > 10, 'too few samples in silence');
+  assert.ok(silencePeak < SHUT, `mouth still open in silence (peak ${silencePeak.toFixed(3)}, messages closed at page ${w1.closed.pt.toFixed(2)} s)`);
+
+  // The page follows the messages everywhere, not only in these windows.
+  const lagging = notFollowing(run1, msgs1);
+  assert.equal(lagging.length, 0, `mouth did not follow the messages: ${JSON.stringify(lagging[0])}`);
+
+  // The audio path really ran: the panel's meter heard speech while the mouth was open, and none long after it closed.
+  const meter = (await messagesOf('panel')).filter(e => e.pt >= ready.pt && e.m.t === 'meter');
+  const heard = meter.filter(e => e.m.speech && e.pt >= w1.first.pt && e.pt <= w1.last.pt).length;
+  const heardAfter = meter.filter(e => e.m.speech && e.pt > w1.last.pt + 1.0).length;
   assert.ok(heard > 0, 'meter never heard speech');
-  assert.equal(heardSilence, 0, 'meter heard speech in the silence');
+  assert.equal(heardAfter, 0, 'meter heard speech after the mouth closed');
 
-  // Hush: the overlay closes its mouth and drops the voice mood.
-  const last = after.at(-1);
-  assert.ok(last.mouth < 0.02, `mouth still open after voice off (${last.mouth})`);
-  assert.equal(last.mood, 'neutral', 'mood not neutral after voice off');
-  assert.equal(last.level, 0, 'mood level not zero after voice off');
+  // Voice off: the child must be gone before `state` says voice is off, and the overlay hushes its mouth.
+  await evalJs('window.__panel.send(JSON.stringify({ t: "voice", on: false }))');
+  const off1 = await overlayOff(ready.pt);
+  await waitFor(async () => (await panelState())?.voice === false, { timeout: 5000, what: 'state voice false' });
+  assert.deepEqual(processesMentioning(`--wav ${wav}`), [], 'mope-voice still running after voice was switched off');
+  const afterOff = [];
+  await sampleUntil(afterOff, async () => afterOff.at(-1).pt >= off1.pt + FOLLOW + SETTLE, 'the mouth after voice off');
+  const shutAfterOff = afterOff.filter(s => s.pt >= off1.pt + FOLLOW);
+  assert.ok(shutAfterOff.every(s => s.mouth < SHUT), `mouth still open after voice off (${Math.max(...shutAfterOff.map(s => s.mouth)).toFixed(3)})`);
+  const lastOff = afterOff.at(-1);
+  assert.equal(lastOff.mood, 'neutral', 'mood not neutral after voice off');
+  assert.equal(lastOff.level, 0, 'mood level not zero after voice off');
+
+  // Mood messages: each one must be a valid mood with an in-range level, or there are none. The test does not
+  // judge which mood it is; that accuracy is measured elsewhere (docs/plans/voice.md, section 5).
+  const panelAll = await messagesOf('panel');
+  for (const { m } of panelAll.filter(e => e.m.t === 'mood')) {
+    assert.ok(VALID_MOODS.includes(m.mood), `invalid mood ${JSON.stringify(m)}`);
+    assert.ok(m.level >= 0 && m.level <= 1, `mood level out of range ${JSON.stringify(m)}`);
+  }
+  const faults = panelAll.filter(e => e.m.t === 'fault').map(e => e.m.code);
   assert.ok(faults.every(code => code === 'none' || code === 'silent'), `unexpected faults ${JSON.stringify(faults)}`);
 
-  // Hush in the middle of speech. The first run stopped after silence, where the mouth was already shut,
+  const runPage = run1.at(-1).pt - ready.pt;
+  const runWall = (Date.now() - readyWall) / 1000;
+  t.diagnostic(`run 1: samples ${run1.length}; speech open ${(openShare * 100).toFixed(0)}% of ${speechMouth.length}, peak ${peak.toFixed(2)}; `
+    + `silence peak ${silencePeak.toFixed(3)}; messages closed at +${((w1.closed.at - ready.at) / 1000).toFixed(2)} s wall, `
+    + `page +${(w1.closed.pt - ready.pt).toFixed(2)} s; page time ${runPage.toFixed(1)} s in ${runWall.toFixed(1)} s wall`);
+  t.diagnostic(`faults ${JSON.stringify(faults)}; moods ${panelAll.filter(e => e.m.t === 'mood').length}; meter ${meter.length}; ready ${ready.m.emotion}`);
+
+  // Run 2: hush in the middle of speech. The first run stopped after silence, where the mouth was already shut,
   // so it cannot show that the overlay closes an open mouth. Run again, and switch voice off once the mouth is open.
-  const readyCount = (await panelLog()).filter(e => e.m.t === 'ready').length;
+  const readyCount = panelAll.filter(e => e.m.t === 'ready').length;
   await evalJs('window.__panel.send(JSON.stringify({ t: "voice", on: true }))');
-  await waitFor(async () => (await panelLog()).filter(e => e.m.t === 'ready').length > readyCount, { timeout: 20_000, what: 'second mope-voice ready' });
-  const sample = () => evalJs('(() => { const p = window.buddy.picture().pose; return [p.mouth, p.mood, p.level]; })()');
+  const ready2 = await waitFor(async () => (await messagesOf('panel')).filter(e => e.m.t === 'ready')[readyCount],
+    { timeout: 20_000, what: 'second mope-voice ready' });
+  const run2 = [];
   let beforeStop;
   await waitFor(async () => {
-    const [mouth, mood, level] = await sample();
-    if (mouth > 0.3) beforeStop = { mouth, mood, level };
+    run2.push(await evalJs(POSE));
+    const last = run2.at(-1);
+    if (last.mouth > 0.3) beforeStop = last;
     return beforeStop;
   }, { timeout: 8000, what: 'mouth open during speech in the second run' });
   await evalJs('window.__panel.send(JSON.stringify({ t: "voice", on: false }))');
-  await waitFor(async () => (await state())?.voice === false, { timeout: 5000, what: 'second state voice false' });
+  const off2 = await overlayOff(ready2.pt);
+  await waitFor(async () => (await panelState())?.voice === false, { timeout: 5000, what: 'second state voice false' });
   assert.deepEqual(processesMentioning(`--wav ${wav}`), [], 'mope-voice still running after the mid-speech stop');
-  // The overlay eases the mouth shut (about 50 ms), so judge the end of the window, and check it never reopens.
-  const closing = [];
-  for (let i = 0; i < 20; i++) {
-    const [mouth, mood, level] = await sample();
-    closing.push({ mouth, mood, level });
-    await new Promise(resolve => setTimeout(resolve, 40));
-  }
-  t.diagnostic(`mid-speech stop at mouth ${beforeStop.mouth.toFixed(2)}; after stop peak ${Math.max(...closing.map(c => c.mouth)).toFixed(3)}`);
+  await sampleUntil(run2, async () => run2.at(-1).pt >= off2.pt + FOLLOW + SETTLE, 'the mouth after a mid-speech stop');
+
+  // Before the stop the page follows the second run's messages; after it, the mouth only goes down and is shut.
+  const msgs2 = mouthMessages(await messagesOf('overlay'), ready2.pt, off2.pt);
   assert.ok(beforeStop.mouth > 0.3, 'the mouth was not open when voice was stopped');
-  assert.ok(closing.at(-1).mouth < 0.02, `mouth still open after a mid-speech stop (${closing.at(-1).mouth.toFixed(3)})`);
-  assert.ok(closing.every(c => c.mouth <= beforeStop.mouth + 1e-9), 'mouth opened again after a mid-speech stop');
-  assert.equal(closing.at(-1).mood, 'neutral', 'mood not neutral after a mid-speech stop');
-  assert.equal(closing.at(-1).level, 0, 'mood level not zero after a mid-speech stop');
+  const lagging2 = notFollowing(run2.filter(s => s.pt < off2.pt), msgs2);
+  assert.equal(lagging2.length, 0, `second run: mouth did not follow the messages: ${JSON.stringify(lagging2[0])}`);
+  // Strictly after the stop's page time: a sample at that same time may still have been read before the overlay hushed.
+  const afterStop = run2.filter(s => s.pt > off2.pt);
+  for (let i = 1; i < afterStop.length; i++) {
+    assert.ok(afterStop[i].mouth <= afterStop[i - 1].mouth + 1e-9,
+      `mouth opened again after a mid-speech stop (${afterStop[i - 1].mouth.toFixed(3)} then ${afterStop[i].mouth.toFixed(3)})`);
+  }
+  const shutAfterStop = afterStop.filter(s => s.pt >= off2.pt + FOLLOW);
+  const openAfterStop = shutAfterStop.find(s => s.mouth >= SHUT);
+  assert.ok(!openAfterStop, `mouth still open after a mid-speech stop (${openAfterStop?.mouth.toFixed(3)})`);
+  const lastStop = afterStop.at(-1);
+  assert.equal(lastStop.mood, 'neutral', 'mood not neutral after a mid-speech stop');
+  assert.equal(lastStop.level, 0, 'mood level not zero after a mid-speech stop');
+  t.diagnostic(`mid-speech stop at mouth ${beforeStop.mouth.toFixed(2)}; after stop peak ${Math.max(...afterStop.map(s => s.mouth)).toFixed(3)}`
+    + `; wall ${((Date.now() - readyWall) / 1000).toFixed(1)} s since run 1 ready`);
 });
