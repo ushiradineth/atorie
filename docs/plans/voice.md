@@ -11,14 +11,14 @@ One Rust program, `app/mope-voice`, with no DLL and no network code.
 |---|---|
 | Capture | `cpal` 0.18.2, WASAPI shared mode, our own reconnect logic, `rubato` to 16 kHz mono |
 | Mouth gate | Earshot opens the mouth quickly, Silero confirms or closes it |
-| Mouth shape | 12 MFCCs against five vowel templates built from CMU ARCTIC. Calibration optional |
+| Mouth shape | 12 MFCCs against vowel and closed-mouth templates built from CMU ARCTIC. Calibration optional |
 | Emotion | Voice prosody blended with SenseVoiceSmall int8, both measured against the speaker's own baseline |
-| No model file | Prosody only: neutral, hype and surprised. No angry or sad guesses |
+| No model file | Prosody only ("basic"): neutral and hype. It cannot tell excited from angry |
 | Model runtime | `rten` 0.28, pure Rust, built into the exe |
 
 **What to expect.** The mouth can look good. Mood will be right for obvious emotion and often wrong for
-ordinary talk. In our test the model rule picked the exact emotion in 86% of its calls on acted speech, but
-only 34% on conversational TV speech. So it must change mood rarely, fall back to neutral, and lose to a manual mood.
+ordinary talk. In our test, when the section 5 rules named an emotion it was the right one 68% of the time on acted
+speech, but only 36% on conversational TV speech. So it must change mood rarely, fall back to neutral, and lose to a manual mood.
 
 **Owner decisions: none block the work.** No money, account or non-commercial licence is needed.
 Two costs to know about: the optional voice pack is a 239 MB file, and it uses about 325 MB of RAM while voice is on.
@@ -80,6 +80,10 @@ Tested on CMU ARCTIC: 7 human speakers, 6,903 frames of connected speech. Averag
 |---|---|---|---|
 | Formants (LPC F1/F2) | .62 | .64 | .44 / .58 |
 | **MFCC templates** | **.65** | **.69** | **.44 / .65** |
+| MFCC, calibrated with one vowel per shape (what we will ship) | .63 | .69 | .41 / .56 |
+
+Rows 1 and 2 calibrate on half of a speaker's normal sentences. Row 3 uses only the calibration phones in the table below, mixed half and half with
+the generic template. It is scored on half the sentences, so its uncalibrated figure differs slightly. Held vowels from a real person are unverified.
 
 - Isolated synthetic words scored far higher (.73 and .93). Do not quote those: real speech is about .65 to .70.
 - That is enough for a cartoon mouth, because loudness drives how far it opens and shapes blend smoothly.
@@ -87,9 +91,38 @@ Tested on CMU ARCTIC: 7 human speakers, 6,903 frames of connected speech. Averag
 - Build the templates from CMU ARCTIC, whose licence allows any use with attribution. Not from macOS `say` voices,
   whose licence we have not cleared for shipping.
 
-Method: 512-sample window, 16 ms hop, pre-emphasis .97, 26 mel bands 80 to 7600 Hz, coefficients 1 to 12, distance
-scaled per coefficient, softmax to five weights, smoothed over 40 ms. `open` is loudness between the speaker's own
-quiet and loud levels. Closed is `open` = 0, which also covers m, b and p.
+**Shape names.** This is the only list. The protocol, calibration steps and section 7 all use the shape name.
+
+| Shape (`v` order) | ARCTIC phones in the template | Calibration step: hold the sound in | Phones used to test calibration |
+|---|---|---|---|
+| `aa` | aa ah ae ay aw | "f**a**ther" | aa ah |
+| `ih` | ih iy ey | "s**ee**" | iy |
+| `ou` | uw uh w | "f**oo**d" | uw |
+| `ee` | eh | "b**e**d" | eh |
+| `oh` | ao ow | "g**o**" | ow |
+| closed (not in `v`) | m, b, p: one template each | none, always generic | - |
+
+`ih` and `ee` follow the usual VTuber names, which mislead: the sound in "see" is `ih`, and `ee` is the sound in "bed". The panel must show
+the example word, not the shape name. `er` and all other phones are in no template; at run time they take the nearest one.
+
+Vowel templates average the middle 40% of each phone lasting 50 ms or more. The m, b and p templates average the whole phone.
+
+**Shape, every 16 ms:**
+1. 512-sample Hann window, pre-emphasis .97, 26 mel bands 80 to 7600 Hz, log, DCT, coefficients 1 to 12.
+2. Distance to a template is the sum of `((x - mean) / sd)^2`. `sd` is one shared set: the vowel templates' average variance, square-rooted.
+3. `v` is `exp(-distance / 2)` over the five vowel shapes, normalised to sum 1, then smoothed over 40 ms.
+4. If m, b or p is nearer than every vowel, the target opening is 0, even during the gate's 80 ms hold.
+5. Otherwise the target is `(level - lo) / (hi - lo)`, clamped to 0..1. `lo` and `hi` are the speaker's 15th and 90th percentile speech level in dB.
+6. `open` moves to the target with a time constant of 20 ms up, 35 ms down. When the gate is closed the target is 0.
+
+**Closing on m, b and p, measured.** Loudness alone fails, so step 4 is required. Share of sounds where `open` fell below .15, on 7 unseen speakers:
+
+| | m (119) | b (84) | p (84) | Vowels that still opened past .3 (690) |
+|---|---|---|---|---|
+| Loudness only | 19% | 40% | 77% | 100% |
+| **With closed templates** | **79%** | **89%** | **95%** | **98%** |
+
+Side effect: n, t, k and s also usually close the mouth (63% to 100%). That is acceptable on a cartoon. This test ran steps 1 to 6 without the gate.
 
 ### Latency, sound to message
 | Step | Median | p90 |
@@ -127,7 +160,7 @@ credit the source and authors and keep the name. For the third-party ONNX conver
 ### Accuracy, measured
 CREMA-D is acted (17 speakers). MELD is TV dialogue: closer to conversation, but still actors, with a laugh track and
 labels made from video and text too. Results are for unseen speakers, using a small
-trained classifier. The simpler untrained rule in section 5 scored .69 (acted) and .42 (conversational). AUC .50 is a coin flip.
+trained classifier. They show what the features hold, not what we ship: section 5 has the shipped rules and their lower scores. AUC .50 is a coin flip.
 
 | | Arousal AUC | Valence AUC | Balanced accuracy |
 |---|---|---|---|
@@ -184,31 +217,84 @@ listed microphones and loaded the SenseVoice file. No flake change was needed. T
 
 **Moods:** `neutral`, `happy`, `hype`, `angry`, `sad`, `surprised`. Laugh is a separate short signal on top of the mood.
 
-**Inputs, once per second:**
-- Prosody z-scores (loudness, median pitch, 90th percentile pitch, pitch spread, brightness).
-- Model z-scores: `(log p - running mean) / max(running sd, .5)` for each of the five emotions.
-- Running mean and sd use speech only, half-life 3 minutes, and need 5 windows before any mood is reported.
-- `arousal` is the mean of the prosody and model arousal. `valence` is happy minus the larger of angry and sad. Both clamp to -1..1.
+### Step 1: features, once per second over the last 3 s
+Pitch: 40 ms window, 10 ms hop, normalised autocorrelation, 70 to 400 Hz. Use frames with a peak above .5 and a level within 25 dB of the window's 90th percentile.
 
-| Mood | Condition (z-scores) | Extra guard |
+| Name | Value | `floor` |
 |---|---|---|
-| hype | happy > 1 and arousal z > 1.2 | |
-| happy | happy > 1 | |
-| angry | angry > 1.2 and arousal z > .5 | two windows in a row |
-| sad | sad > 1.5 and arousal z < -.5 | two windows in a row |
-| surprised | surprised > 1.5, or loudness and pitch both jump by 2 | at most 1.5 s, then return |
-| laugh | laughter probability > .5 | ends after 1 s without it |
+| `loud` | mean level, dB | 1 |
+| `pitch` | median pitch, semitones | .5 |
+| `high` | 90th percentile pitch, semitones | .5 |
+| `H` `S` `A` `N` `U` | `ln(p + 0.0001)` for HAPPY, SAD, ANGRY, NEUTRAL, SURPRISED | .5 |
 
-Angry and sad are stricter because a wrong one is the more embarrassing mistake. A threshold of 1 is what the 86% / 34% results used;
-**the other thresholds are starting points, not measured.**
+`p` is the softmax over the whole of SenseVoice output row 1, **not** renormalised over the emotions. FEARFUL, DISGUSTED and EMO_UNKNOWN are ignored:
+they cause no mood and enter no formula.
+
+Each becomes a z-score: `z = (value - mean) / max(sd, floor)`. Mean and sd are the speaker's earlier windows, speech only, 3-minute half-life, excluding the
+current one. Fewer than 5 earlier windows and no saved profile: report neutral. Below, every name means its z-score.
+
+### Step 2: arousal and valence
+
+    prosodyArousal = (0.5*loud + pitch + high) / 2.5
+    modelArousal   = (max(H, A, U) - max(S, N)) / 2
+    arousal        = (prosodyArousal + modelArousal) / 2      basic: prosodyArousal
+    valence        = (H - max(S, A)) / 2                      basic: always 0
+
+The rules use these unclamped. Only the `mood` message clamps them to -1..1. All weights are hand-set, not trained.
+
+| AUC | Acted | Conversational |
+|---|---|---|
+| prosodyArousal / modelArousal / arousal | .88 / .96 / .95 | .65 / .69 / .69 |
+| valence, happy against angry and sad | .94 | .74 |
+
+### Step 3a: rules with the model
+Divide every number in this table by `voiceSense`. If several rows pass, take the largest margin over the row's first number.
+
+| Mood | Condition | Extra guard |
+|---|---|---|
+| happy | `H > 1` | |
+| hype | happy won, and `arousal > 0.8` | |
+| angry | `A > 1.2` and `arousal > 0.5` | two windows in a row |
+| sad | `S > 1.5` and `arousal < -0.5` | two windows in a row |
+| surprised | `U > 1.5` | at most 1.5 s, then return |
+| laugh | laughter probability in row 2 > .5, not divided | ends after 1 s without it |
+
+### Step 3b: rules in `basic`
+
+| Mood | Condition |
+|---|---|
+| hype | `prosodyArousal > 1`, divided by `voiceSense` |
+| everything else | never: no happy, angry, sad, surprised or laugh |
+
+- **Basic hype means "excited", not "happy".** On acted speech 65% of its triggers were anger. So shouting in anger makes Mope hype.
+  Accept that and say so in the panel, or let the streamer turn hype off.
+- **Surprised was dropped from basic.** Requiring loudness and high pitch both above 1.5 caught 0% of surprised clips.
+
+### What these rules score
+One decision per clip, unseen speakers, running averages, mean of 10 random clip orders. Fear and disgust clips were left out.
+Balanced accuracy counts happy and hype as one class.
+
+| | Balanced accuracy | Names an emotion | Right when it does | Neutral stays neutral |
+|---|---|---|---|---|
+| **Acted, step 3a** | **.50** (chance .25) | 39% | 68% | 94% |
+| **Conversational, step 3a** | **.35** (chance .20) | 37% | 36% | 72% |
+| Acted, plain rule | .59 | 60% | 65% | 84% |
+| Conversational, plain rule | .38 | 57% | 30% | 53% |
+
+- "Plain rule" is: largest of `H S A U`, if above 1. It finds more emotion but wrongly moves off neutral more often, so step 3a is the choice.
+- An earlier draft quoted .69 and .42. Do not try to reproduce those. The .69 was the plain rule without surprised as a possible answer, and
+  the .42 was one lucky clip order (.39 on average).
+- Basic hype: 0% of acted neutral or sad clips, 36% of angry, 19% of happy. Conversational: 4% of neutral, 20% of sad.
+- `voiceSense` 2 on acted speech: .62 balanced, but neutral stays neutral only 71% of the time. At 0.5 it almost never leaves neutral (6%).
+- Not measured: 3 s sliding windows, the smoothing and two-window guards below, and saved profiles.
 
 **Stability:**
-- Smooth scores over 1.5 s. Enter at the threshold, leave at half of it.
-- Hold a mood for at least `voiceHold` (4 s). A rival must win by .4. Laugh and surprised may interrupt.
+- Smooth the z-scores over 1.5 s. Enter at the threshold, leave at half of it.
+- Hold a mood for at least `voiceHold` (4 s). A rival's margin must be .4 larger. Laugh and surprised may interrupt.
 - After 3 s of silence the strength fades with a 4 s time constant; neutral at about 10 s.
 
-**Calibration (optional, about 25 s):** stay quiet 3 s; talk normally 10 s; hold "ah", "ee", "oo", "eh", "oh" for 2 s each.
-It saves only numbers: noise level, speech level range, vowel templates, and mean and sd of the features.
+**Calibration (optional, about 25 s):** stay quiet 3 s; talk normally 10 s; then hold the five sounds in the section 2 table for 2 s each.
+It saves only numbers: noise level, `lo` and `hi`, five vowel templates (each half generic, half theirs), and mean and sd of the features.
 A step with too little signal is repeated. A bad result keeps the old profile.
 
 **Streamer controls:** mic, mouth size, noise gate, moods on or off, mood sensitivity, hold time, a switch per mood, calibrate, reset.
@@ -235,11 +321,11 @@ Changing the mic restarts the program. Other settings go over stdin, so the base
 | Message | Range | Rate |
 |---|---|---|
 | `{"t":"ready","emotion":"model"}` | `model` or `basic` | once per stream opened |
-| `{"t":"mouth","open":0.62,"v":[0.7,0.1,0,0.2,0]}` | `open` 0..1; `v` is aa, ih, ou, ee, oh, each 0..1, sum 1 | on change, at most every 32 ms. Opening and closing are sent at once |
-| `{"t":"mood","mood":"happy","level":0.7,"arousal":0.4,"valence":0.6}` | `level` 0..1; others -1..1 | on change, and every 1 s while not neutral |
-| `{"t":"laugh","on":true}` | | on change |
+| `{"t":"mouth","open":0.62,"v":[0.7,0.1,0,0.2,0]}` | `open` 0..1; `v` is aa, ih, ou, ee, oh (section 2 table), each 0..1, sum 1. A closed mouth is `open` 0, whatever `v` says | on change, at most every 32 ms. Opening and closing are sent at once |
+| `{"t":"mood","mood":"happy","level":0.7,"arousal":0.4,"valence":0.6}` | `level` 0..1; others clamped to -1..1. In `basic`, `mood` is only `neutral` or `hype` and `valence` is 0 | on change, and every 1 s while not neutral |
+| `{"t":"laugh","on":true}` | never sent in `basic` | on change |
 | `{"t":"meter","db":-31,"noise":-62,"speech":true}` | -90..0 | 10 a second |
-| `{"t":"calib","step":"quiet","left":2.1,"ok":true}` | `quiet` `talk` `aa` `ee` `ou` `eh` `oh` `done` `failed` | 5 a second while calibrating |
+| `{"t":"calib","step":"quiet","left":2.1,"ok":true}` | `quiet` `talk` `aa` `ih` `ou` `ee` `oh` `done` `failed` (section 2 table) | 5 a second while calibrating |
 | `{"t":"profile","data":{...}}` | numbers only, up to 4 KB | after calibration |
 | `{"t":"fault","code":"lost"}` | `none` `no_mic` `lost` `busy` `denied` `silent` `model_bad` | on change |
 | `{"t":"mics","list":[{"id":"...","name":"...","default":true}]}` | up to 32 items, 16 KB | `--list` only |
@@ -298,6 +384,8 @@ shows and hides everything in it by name. Do not call `Math.random` for the new 
 
 **Mouth.** One dark shape with a tongue and a top row of teeth, replacing the smile only while `open` > .08.
 
+Shape names are those in the section 2 table.
+
 | Shape | Width | Height | Look |
 |---|---|---|---|
 | closed | - | - | today's smile |
@@ -307,7 +395,8 @@ shows and hides everything in it by name. Do not call `Math.random` for the new 
 | ee | 1.25 | .75 | wide, teeth and tongue |
 | oh | .75 | 1.0 | round |
 
-Sizes multiply today's open mouth (.095 x .1), then scale by `open`. Blend with the five weights: open in 40 ms, close in 90 ms.
+Sizes multiply today's open mouth (.095 x .1), then scale by `open`. Blend with the five weights.
+`mope-voice` already smooths `open`, so ease by at most 25 ms here, both ways: a slow close would hide m, b and p.
 The mouth sits just above the sweater collar in the reference image, so fix the bottom lip, grow upwards, and lift the head by up to .04 while he talks.
 
 | Mood | Face | Body and extras |
@@ -341,14 +430,23 @@ No person needed. `cargo test` uses small committed clips; the larger sets run f
 | Check | Pass | Measured in the prototype |
 |---|---|---|
 | Vowel shapes, average recall, unseen speakers | >= .60, worst >= .40 | .65, .44 |
+| Same, calibrated with one vowel per shape | >= .65, worst >= .50 | .69, .56 |
+| `open` falls below .15 on m / b / p | >= 70% / 80% / 85% | 79% / 89% / 95% |
+| Vowels that open past .3 | >= 95% | 98% |
 | Vowel frames with the mouth open | >= .95 | .99 |
 | Keyboard and mouse: mouth open | <= 2% of time | 0% |
 | Breath: mouth open | <= 6% | 3% |
 | Onset, analysis only | median <= 45 ms, p90 <= 80 ms | 32, 68 |
 | Laughter clips flagged | >= 70% | 80% |
 | Laughter on speech clips | <= 2% | 0 to 0.4% |
-| Acted emotion, running baseline, balanced accuracy | >= .60 | .69 |
-| Conversational emotion | report it, do not gate on it | .42 |
+| Step 3a on acted clips: balanced accuracy | >= .45 | .50 |
+| Step 3a on acted clips: neutral stays neutral | >= .88 | .94 |
+| Step 3a on conversational clips | report it, do not gate on it | .35 |
+| Basic on acted clips: hype on angry or happy clips | >= 20% | 28% |
+| Basic on acted clips: hype on neutral or sad clips | <= 3% | 0% |
+| Basic on conversational clips: hype on neutral clips | <= 10% | 4% |
+| Basic: moods other than neutral and hype, any `laugh`, or valence not 0 | none | by design |
+| Formulas in section 5, steps 1 to 3 | fixed z-score inputs give hand-worked answers | not measured |
 | Mood changes on 10 minutes of neutral reading | <= 2 a minute | not measured |
 | Any mood after silence | neutral within 12 s | not measured |
 | Emotion thread | <= 20% of one core | 18% on M2 |
@@ -368,11 +466,11 @@ Import of the `mope` tree must land first. Then T1; T2 to T6 can run side by sid
 |---|---|---|---|---|
 | T1 | Contract: write section 6 into the spec. New crate with argument parsing, stdin/stdout, message types, and empty `mouth` and `emotion` modules with fixed signatures | `docs/SPEC.md`, `CLAUDE.md`, `app/Cargo.toml`, `app/Cargo.lock`, `app/mope-voice/{Cargo.toml,src/main.rs,src/wire.rs,src/mouth/mod.rs,src/emotion/mod.rs}` with all dependencies declared | import | Builds for Mac and Windows; a test for every message; exits when stdin closes |
 | T2 | Capture: mic list, stream, reconnect, resample, WAV input, faults | `app/mope-voice/src/audio/` | T1 | WAV in at 44.1 and 48 kHz gives the same tone at 16 kHz; fake-device tests for lost, busy and default change; Mac mic runs 10 minutes |
-| T3 | Mouth: gate, MFCC, templates, calibration of vowels | `src/mouth/`, `assets/silero_vad.onnx`, `assets/vowels.json`, `tests/mouth.rs`, `tests/clips/`, `tools/voice-templates.py` | T1 | Mouth rows of section 8 |
+| T3 | Mouth: gate, MFCC, templates, calibration of vowels | `src/mouth/`, `assets/silero_vad.onnx`, `assets/vowels.json`, `tests/mouth.rs`, `tests/clips/`, `tools/voice-templates.py` | T1 | Mouth rows of section 8, including m, b and p with the gate running |
 | T4 | Emotion: prosody, SenseVoice features and tags, baseline, mood rules | `src/emotion/`, `tests/emotion.rs` | T1 | Emotion rows of section 8; missing and corrupt model both give `basic`; no text decoded |
 | T5 | Server: child runner shared with tracking, voice child, routing, config, upgrade | `app/mope/src/{child,voice,tracking,app,protocol,config,settings,main,export}.rs` | T1 | Existing tests pass; fake child tests as in `tracking.rs`; old `settings.json` keeps its token; voice off at launch; stopping voice does not release keys; export holds no mic id |
 | T6 | Character: mouth, brows, moods, talking motion, mood order | `overlay/index.html`, `overlay/options.js` | T1 | `tools/shots.mjs`: voice-off shots identical; sheet of 6 moods x 6 mouths x 9 outfits for owner approval; `hush` returns to baseline |
-| T7 | Panel and mock: voice section, meter, calibration, fake voice | `overlay/panel.html`, `tools/mock-server.mjs` | T5, T6 | Works at 300 px; switch shows server state; every fault has a plain message |
+| T7 | Panel and mock: voice section, meter, calibration, fake voice | `overlay/panel.html`, `tools/mock-server.mjs` | T5, T6 | Works at 300 px; switch shows server state; every fault has a plain message; calibration shows example words; in `basic` the unavailable moods are disabled with the reason |
 | T8 | Evaluate, package, Windows check | `tools/voice-eval.*`, `README.md`, `licences/`, voice pack | all | Section 8 table filled in; person's checklist done on Windows |
 
 Notes for whoever does them:
@@ -387,7 +485,8 @@ Notes for whoever does them:
 - Anything on Windows: capture, `rten` speed on x86, memory, mic permission errors, anti-cheat.
 - Lip-sync delay through OBS. If OBS delays the mic, the mouth may lead the sound; a delay setting could be added later.
 - Emotion on real streamer speech, in any language but English, or over a long session. Samples were small: 738 and 531 clips.
-- Thresholds in section 5 other than 1.0, and the look of everything in section 7.
+- Section 5 on live 3 s windows with smoothing, holds and guards: the scores are one decision per clip. Also the look of everything in section 7.
+- Closing on m, b and p with the gate and the overlay's own easing added, and calibration from vowels a person holds on purpose.
 - Terms of the third-party ONNX conversion, and of the training data behind the superb and Dpngtm models.
 
 ## Sources
