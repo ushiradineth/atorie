@@ -6,9 +6,17 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-#[cfg(windows)]
-use windows as _;
-use {rten as _, rten_tensor as _};
+mod baseline;
+mod budget;
+mod checksum;
+mod features;
+mod model;
+mod rules;
+use baseline::Baseline;
+use budget::Budget;
+use model::{Classifier, SenseVoice};
+use rules::{Params, Rules};
+use std::{collections::VecDeque, time::Instant};
 
 /// Feature order: loud, pitch, high, H, S, A, N, U. Basic uses the first three.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -71,25 +79,213 @@ pub trait Processor: Send {
     /// and the >=1.2 s speech guard when extracting windows. Do not mutate the active baseline.
     fn fit_baseline(&mut self, talk: &[SpeechBlock]) -> Option<ProfilePart>;
 }
-/// T1 stub: basic neutral, no inference. T4 loads an optional model here, falling back
-/// to basic with model_bad for an unreadable/corrupt file; missing optional pack is basic.
+/// All audio is a bounded, temporary three-second window on the emotion worker.
 #[derive(Default)]
-pub struct Emotion;
+pub struct Emotion {
+    classifier: Option<Box<dyn Classifier>>,
+    baseline: Baseline,
+    rules: Rules,
+    tune: Tune,
+    window: VecDeque<SpeechBlock>,
+    end: Option<u64>,
+    next: u64,
+    last_speech: u64,
+    speech_since_update: u64,
+    budget: Budget,
+    priority: bool,
+    params: Params,
+}
 impl Emotion {
     pub fn new(model: Option<&Path>) -> (Self, Option<crate::wire::Fault>) {
-        (Self, model.map(|_| crate::wire::Fault::ModelBad))
+        let mut result = Self {
+            priority: budget::lower_priority(),
+            ..Self::default()
+        };
+        let fault = model.and_then(|path| {
+            let start = Instant::now();
+            let loaded = SenseVoice::load(path);
+            result.budget.charge(start);
+            match loaded {
+                Ok(model) => {
+                    result.classifier = Some(Box::new(model));
+                    None
+                }
+                Err(()) => Some(crate::wire::Fault::ModelBad),
+            }
+        });
+        (result, fault)
+    }
+    fn samples(window: &VecDeque<SpeechBlock>) -> (Vec<f32>, usize) {
+        let skip = (window.len() * 256).saturating_sub(48000);
+        let samples = window
+            .iter()
+            .flat_map(|b| b.block.samples)
+            .skip(skip)
+            .collect();
+        let speech = window
+            .iter()
+            .enumerate()
+            .map(|(i, b)| {
+                if b.speech {
+                    256 - if i == 0 { skip } else { 0 }
+                } else {
+                    0
+                }
+            })
+            .sum();
+        (samples, speech)
+    }
+    fn extract(&mut self, samples: &[f32]) -> (Option<[f32; 8]>, Option<f32>) {
+        let prosody = features::prosody(samples);
+        let tags = match self.classifier.as_mut() {
+            Some(m) => match m.predict(samples) {
+                Ok(tags) => Some(tags),
+                Err(()) => return (None, None),
+            },
+            None => None,
+        };
+        // Laughter is meaningful even when unvoiced; missing pitch cannot become a z-score.
+        let x = prosody.map(|p| {
+            let mut x = [0.; 8];
+            x[..3].copy_from_slice(&p);
+            if let Some(tags) = tags {
+                x[3..].copy_from_slice(&tags.log_emotion);
+            }
+            x
+        });
+        (x, tags.map(|t| t.laughter))
     }
 }
 impl Processor for Emotion {
     fn mode(&self) -> Mode {
-        Mode::Basic
+        if self.classifier.is_some() {
+            Mode::Model
+        } else {
+            Mode::Basic
+        }
     }
-    fn process(&mut self, _: &Block, _: bool) -> Option<Output> {
-        None
+    fn process(&mut self, block: &Block, speech: bool) -> Option<Output> {
+        if !self.priority {
+            self.priority = budget::lower_priority();
+        }
+        let end = block.start + 256;
+        if self.end.is_some_and(|last| last != block.start) {
+            self.window.clear();
+            self.rules = Rules::default();
+            self.next = end + 16000;
+            self.last_speech = block.start;
+            self.speech_since_update = 0;
+        }
+        self.end = Some(end);
+        if speech {
+            self.last_speech = end;
+            self.speech_since_update += 256;
+        }
+        self.window.push_back(SpeechBlock {
+            block: block.clone(),
+            speech,
+        });
+        while self.window.len() > 188 {
+            self.window.pop_front();
+        }
+        if self.next == 0 {
+            self.next = block.start + 16000;
+        }
+        let mut fresh = false;
+        let mut laughter = None;
+        if end >= self.next {
+            self.next += ((end - self.next) / 16000 + 1) * 16000;
+            let (samples, count) = Self::samples(&self.window);
+            if count >= 19200 && self.priority {
+                self.budget.wait();
+                let start = Instant::now();
+                let (x, laugh) = self.extract(&samples);
+                laughter = laugh;
+                if let Some(x) = x {
+                    if let Some(z) = self.baseline.z(x, &self.params.floor) {
+                        let p = [x[3], x[4], x[5], x[6], x[7]].map(f32::exp);
+                        self.rules.update(z, p);
+                        fresh = true;
+                    }
+                    self.baseline
+                        .push(x, self.speech_since_update as f64 / 16000.);
+                    self.speech_since_update = 0;
+                } else {
+                    self.rules.break_sequence();
+                }
+                self.budget.charge(start);
+            } else {
+                self.rules.break_sequence();
+            }
+        }
+        Some(self.rules.tick(
+            end,
+            (end.saturating_sub(self.last_speech)) as f32 / 16000.,
+            self.mode(),
+            &self.tune,
+            &self.params,
+            fresh,
+            laughter,
+        ))
     }
-    fn tune(&mut self, _: &Tune) {}
-    fn load_profile(&mut self, _: Option<&ProfilePart>) {}
+    fn tune(&mut self, tune: &Tune) {
+        if tune.valid() {
+            self.tune = tune.clone();
+            self.rules.retune();
+        }
+    }
+    fn load_profile(&mut self, profile: Option<&ProfilePart>) {
+        if profile.is_some_and(|p| !p.valid()) {
+            return;
+        }
+        self.baseline = profile.map(Baseline::from_profile).unwrap_or_default();
+        self.rules = Rules::default();
+        self.speech_since_update = 0;
+    }
     fn fit_baseline(&mut self, talk: &[SpeechBlock]) -> Option<ProfilePart> {
-        (!talk.is_empty()).then(ProfilePart::default)
+        let mut fit = Baseline::default();
+        let mut window = VecDeque::new();
+        let mut end = None;
+        let mut next = 0;
+        let mut speech_since_update = 0;
+        for input in talk {
+            if input.speech {
+                speech_since_update += 256;
+            }
+            if end.is_some_and(|e| input.block.start != e) {
+                window.clear();
+                next = 0;
+            }
+            let at = input.block.start + 256;
+            end = Some(at);
+            window.push_back(input.clone());
+            while window.len() > 188 {
+                window.pop_front();
+            }
+            if next == 0 {
+                next = input.block.start + 16000;
+            }
+            if at < next {
+                continue;
+            }
+            next += 16000;
+            let (samples, count) = Self::samples(&window);
+            if count < 19200 {
+                continue;
+            }
+            self.budget.wait();
+            let start = Instant::now();
+            if let (Some(x), _) = self.extract(&samples) {
+                fit.push(x, speech_since_update as f64 / 16000.);
+                speech_since_update = 0;
+            }
+            self.budget.charge(start);
+        }
+        fit.profile().filter(ProfilePart::valid)
     }
 }
+
+#[cfg(test)]
+mod evaluation;
+#[cfg(test)]
+mod tests;

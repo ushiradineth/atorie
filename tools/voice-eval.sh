@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+model=""
+assets=""
+full=0
+model_tests=()
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --model) model="$2"; shift 2 ;;
+    --assets) assets="$2"; shift 2 ;;
+    --full) full=1; shift ;;
+    *) printf 'Usage: voice-eval.sh [--model FILE] [--assets DIR] [--full]\n' >&2; exit 2 ;;
+  esac
+done
+if [ -n "$model" ]; then
+  expected=c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51
+  if ! actual="$(shasum -a 256 -- "$model" 2>/dev/null | cut -d ' ' -f 1)"; then
+    printf 'SenseVoice file is unreadable; evaluation refused\n' >&2
+    exit 1
+  fi
+  if [ "$actual" != "$expected" ]; then
+    printf 'SenseVoice SHA-256 mismatch; evaluation refused\n' >&2
+    exit 1
+  fi
+  export MOPE_SENSEVOICE_MODEL="$(cd "$(dirname "$model")" && pwd)/$(basename "$model")"
+  printf 'SenseVoice SHA-256 verified\n'
+  model_tests=(--include-ignored)
+else
+  printf 'SKIP optional SenseVoice tests: supply --model FILE\n'
+fi
+if [ -n "$assets" ]; then
+  export MOPE_VOICE_ASSETS="$(cd "$assets" && pwd)"
+  if [ -f "$MOPE_VOICE_ASSETS/silero/silero_vad.onnx" ]; then
+    export MOPE_SILERO_MODEL="$MOPE_VOICE_ASSETS/silero/silero_vad.onnx"
+  fi
+fi
+cd "$root"
+cargo test --manifest-path app/Cargo.toml --release --locked -p mope-voice --lib emotion::tests -- --nocapture --test-threads=1 "${model_tests[@]}"
+cargo test --manifest-path app/Cargo.toml --release --locked -p mope-voice --test emotion -- --nocapture --test-threads=1
+if [ "$full" -eq 1 ]; then
+  if [ -z "$assets" ] || [ -z "$model" ]; then
+    printf 'Full evaluation needs both --model and --assets (see tools/voice-eval.md)\n' >&2
+    exit 2
+  fi
+  cargo test --manifest-path app/Cargo.toml --release --locked -p mope-voice --lib emotion::evaluation -- --ignored --nocapture --test-threads=1 --skip grid_experiment
+fi
