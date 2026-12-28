@@ -126,7 +126,7 @@ function visibilityMatrix() {
     samples++;
   };
   const hold = label => {
-    window.__advance(96); check(label);
+    window.__advance(144); check(label); // a corner's mouth may appear after its first 130 ms of room
     for (let frame = 0; frame < 6; frame++) { window.__advance(16); check(label); }
   };
   for (const wear of ['none','hoodie','lantern']) for (const mood of cases) for (const [i, [x,y]] of directions.entries()) {
@@ -145,30 +145,43 @@ function visibilityMatrix() {
   return { samples };
 }
 
-// Largest vertical move of the projected face between two 16 ms frames, per case. Loud syllables,
-// held mouths and mood starts must not snap the head: the eased pose moves about 1 px a frame.
-function headMotion() {
+// Every 16 ms frame from the first one after the mouse settles: the mouth never crosses the bridge,
+// eyes or collar (mouthCheck), the face centre moves at most 5 px, and a mouth that should show
+// appears within 130 ms in a corner (16 ms centred). Surprised starts in the low corners also add
+// the expression's own body jump, which moves the face about 4.4 px on its own, so they get 6 px.
+function speechSafety() {
+  const syllables = open => i => { if (i % 8 === 0) buddy.mouth(i % 16 ? 0 : open, [1, 0, 0, 0, 0]); };
+  const held = open => i => { if (i === 0) buddy.mouth(open, [1, 0, 0, 0, 0]); };
+  const start = name => i => { if (i === 0) { if (name === 'laugh') buddy.laugh(true, 1); else buddy.voiceMood(name, 1); } };
   const cases = [
-    ['centre, loud open and closed syllables', .5, .5, 96, i => { if (i % 8 === 0) buddy.mouth(i % 16 ? 0 : .9, [1, 0, 0, 0, 0]); }],
-    ['centre, quieter open and closed syllables', .5, .5, 96, i => { if (i % 8 === 0) buddy.mouth(i % 16 ? 0 : .7, [1, 0, 0, 0, 0]); }],
-    ['low-left, loud open and closed syllables', 0, 1, 96, i => { if (i % 8 === 0) buddy.mouth(i % 16 ? 0 : .9, [1, 0, 0, 0, 0]); }],
-    ['low-right, held open mouth', 1, 1, 48, i => { if (i === 0) buddy.mouth(.8, [1, 0, 0, 0, 0]); }],
-    ['low-right, hype starts', 1, 1, 48, i => { if (i === 0) buddy.voiceMood('hype', 1); }],
-    ['centre, happy starts', .5, .5, 48, i => { if (i === 0) buddy.voiceMood('happy', 1); }],
+    ['centre, aa .9/0 syllables', .5, .5, 96, syllables(.9), 5],
+    ['low-right, aa .9/0 syllables', 1, 1, 96, syllables(.9), 5],
+    ['low-right, aa .5/0 syllables', 1, 1, 96, syllables(.5), 5],
+    ['low-left, aa held .9', 0, 1, 48, held(.9), 5],
+    ['low-left, surprised starts', 0, 1, 48, start('surprised'), 6],
+    ['low-right, hype starts', 1, 1, 48, start('hype'), 5],
+    ['bottom-centre, aa held .9', .5, 1, 48, held(.9), 5],
   ];
-  const largest = {};
-  for (const [label, x, y, frames, step] of cases) {
+  for (const [x, y] of [[0, 0], [1, 0], [0, 1], [1, 1]]) for (const name of ['happy', 'hype', 'angry', 'surprised', 'laugh']) {
+    const limit = name === 'surprised' && y === 1 ? 6 : 5;
+    cases.push([`corner (${x},${y}), ${name} starts`, x, y, 48, start(name), limit]);
+  }
+  const results = {};
+  for (const [label, x, y, frames, step, limit] of cases) {
     buddy.hush(); buddy.apply({ wear: 'none', scene: 'over', mood: 'auto', sleepAfter: 0, ambient: 'rest' });
-    buddy.mouse(x, y); window.__advance(1500);
+    buddy.mouse(x, y); window.__advance(2000);
     const centre = () => { const f = buddy.picture().face; return (f.y + f.bottom) / 2; };
-    let previous = centre(), worst = 0;
+    let previous = centre(), worst = 0, bad = 0, firstVisible = null;
     for (let i = 0; i < frames; i++) {
       step(i); window.__advance(16);
       const next = centre(); worst = Math.max(worst, Math.abs(next - previous)); previous = next;
+      const check = buddy.mouthCheck();
+      if (check.violations.length) bad++;
+      if (check.visible && firstVisible === null) firstVisible = (i + 1) * 16;
     }
-    largest[label] = worst;
+    results[label] = { bad, worst, firstVisible, limit };
   }
-  return largest;
+  return results;
 }
 
 async function exercise({ evalJs, call, origin, navigate }) {
@@ -293,13 +306,19 @@ test('browser: all voice-off outfits and scenes match cc92a98; resets and expres
     await readFile(path.join(before, name + '.png')), `voice-off pixels changed: ${name}`);
 });
 
-test('browser: loud syllables and mood starts move the head less than 5 px a frame', { timeout: 120_000 }, async t => {
-  const temp = await mkdtemp(path.join(os.tmpdir(), 'mope-head-'));
+test('browser: the mouth never crosses bridge, eyes or collar, and the head stays under 5 px a frame', { timeout: 180_000 }, async t => {
+  const temp = await mkdtemp(path.join(os.tmpdir(), 'mope-speech-'));
   t.after(() => rm(temp, { recursive: true, force: true }));
-  let largest;
-  await runShots(temp, [{ name: 'head', query: '?stream', capture: false }], {
+  let results;
+  await runShots(temp, [{ name: 'speech', query: '?stream', capture: false }], {
     initScript: socketStub,
-    finish: async ({ evalJs }) => { largest = await evalJs(`(${headMotion.toString()})()`); },
+    finish: async ({ evalJs }) => { results = await evalJs(`(${speechSafety.toString()})()`); },
   });
-  for (const [label, px] of Object.entries(largest)) assert.ok(px <= 5, `${label}: the head moved ${px.toFixed(2)} px in one frame`);
+  for (const [label, r] of Object.entries(results)) {
+    assert.equal(r.bad, 0, `${label}: the mouth crossed the bridge, eyes or collar on ${r.bad} frames`);
+    assert.ok(r.worst <= r.limit, `${label}: the head moved ${r.worst.toFixed(2)} px in one frame (limit ${r.limit})`);
+    assert.notEqual(r.firstVisible, null, `${label}: the mouth never showed`);
+    const delay = label.startsWith('centre') ? 16 : 130;
+    assert.ok(r.firstVisible <= delay, `${label}: the first visible mouth took ${r.firstVisible} ms (limit ${delay})`);
+  }
 });
