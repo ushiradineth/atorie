@@ -10,6 +10,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import os from 'node:os';
+import zlib from 'node:zlib';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../overlay');
 const chromePath = process.env.CHROME || [
@@ -163,6 +164,91 @@ export async function runShots(outDir, specs, options = {}) {
     await new Promise(r => setTimeout(r, 300));
     await rm(profile, { recursive: true, force: true });
   }
+}
+
+// Decodes an 8-bit, non-interlaced PNG (what Chrome writes) into raw rows of pixel values.
+export function decodePng(buf) {
+  if (!buf.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) throw new Error('not a PNG');
+  let p = 8, width, height, depth, colour, interlace, idat = [];
+  while (p < buf.length) {
+    const length = buf.readUInt32BE(p), type = buf.toString('latin1', p + 4, p + 8), data = buf.subarray(p + 8, p + 8 + length);
+    if (type === 'IHDR') { width = data.readUInt32BE(0); height = data.readUInt32BE(4); depth = data[8]; colour = data[9]; interlace = data[12]; }
+    if (type === 'IDAT') idat.push(data);
+    p += 12 + length;
+  }
+  const channels = { 0: 1, 2: 3, 4: 2, 6: 4 }[colour];
+  if (depth !== 8 || interlace || !channels) throw new Error(`unsupported PNG (depth ${depth}, colour ${colour}, interlace ${interlace})`);
+  const raw = zlib.inflateSync(Buffer.concat(idat)), stride = width * channels, out = Buffer.alloc(stride * height);
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)], line = y * (stride + 1) + 1, row = y * stride, above = row - stride;
+    for (let x = 0; x < stride; x++) {
+      const a = x >= channels ? out[row + x - channels] : 0, b = y ? out[above + x] : 0, c = x >= channels && y ? out[above + x - channels] : 0;
+      let predicted = 0;
+      if (filter === 1) predicted = a;
+      else if (filter === 2) predicted = b;
+      else if (filter === 3) predicted = (a + b) >> 1;
+      else if (filter === 4) {
+        const estimate = a + b - c, pa = Math.abs(estimate - a), pb = Math.abs(estimate - b), pc = Math.abs(estimate - c);
+        predicted = pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+      }
+      out[row + x] = (raw[line + x] + predicted) & 255;
+    }
+  }
+  return { width, height, channels, pixels: out };
+}
+
+// Compares two PNG shots. Identical bytes pass at once. Otherwise every channel of every pixel is compared:
+// a pixel differs if any channel does, and its step is the largest channel difference. Three limits apply:
+//   maxStep     no channel may differ by more than this
+//   maxPixels   at most this many pixels may differ
+//   maxCluster  no 4-connected group of differing pixels may be larger than this
+// Rendering noise is a few isolated specks, each a step or two off. A real change (a recoloured part or a
+// moved edge) is one contiguous area, which the cluster limit catches even when its step and count are small.
+export function comparePng(a, b, { maxStep = 8, maxPixels = 200, maxCluster = 16 } = {}) {
+  if (a.equals(b)) return { same: true, pixels: 0, largest: 0, cluster: 0, box: null };
+  const x = decodePng(a), y = decodePng(b);
+  if (x.width !== y.width || x.height !== y.height || x.channels !== y.channels) {
+    return { same: false, reason: `size ${x.width}x${x.height}/${x.channels} differs from ${y.width}x${y.height}/${y.channels}` };
+  }
+  const { width, height } = x;
+  const hits = [], steps = new Uint8Array(width * height);
+  let largest = 0, left = Infinity, top = Infinity, right = -1, bottom = -1;
+  for (let py = 0; py < height; py++) for (let px = 0; px < width; px++) {
+    const at = (py * width + px) * x.channels;
+    let step = 0;
+    for (let c = 0; c < x.channels; c++) step = Math.max(step, Math.abs(x.pixels[at + c] - y.pixels[at + c]));
+    if (!step) continue;
+    const index = py * width + px;
+    hits.push(index); steps[index] = step; largest = Math.max(largest, step);
+    left = Math.min(left, px); top = Math.min(top, py); right = Math.max(right, px); bottom = Math.max(bottom, py);
+  }
+  // largest 4-connected group of differing pixels
+  const seen = new Uint8Array(width * height), stack = [];
+  let cluster = 0;
+  for (const start of hits) {
+    if (seen[start]) continue;
+    let size = 0;
+    seen[start] = 1; stack.push(start);
+    while (stack.length) {
+      const index = stack.pop(); size++;
+      const px = index % width, py = (index - px) / width;
+      for (const [nx, ny] of [[px - 1, py], [px + 1, py], [px, py - 1], [px, py + 1]]) {
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+        const next = ny * width + nx;
+        if (steps[next] && !seen[next]) { seen[next] = 1; stack.push(next); }
+      }
+    }
+    cluster = Math.max(cluster, size);
+  }
+  const pixels = hits.length, box = pixels ? { left, top, right, bottom } : null;
+  const same = largest <= maxStep && pixels <= maxPixels && cluster <= maxCluster;
+  return { same, pixels, largest, cluster, box, maxStep, maxPixels, maxCluster };
+}
+
+export function describeDifference({ pixels, largest, cluster, box, reason, maxStep, maxPixels, maxCluster }) {
+  if (reason) return reason;
+  const where = box ? `box x ${box.left}-${box.right}, y ${box.top}-${box.bottom}` : 'no box';
+  return `${pixels} pixels differ, largest step ${largest} (limit ${maxStep}), largest connected group ${cluster} pixels (limit ${maxCluster}), ${where}; at most ${maxPixels} pixels may differ`;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
