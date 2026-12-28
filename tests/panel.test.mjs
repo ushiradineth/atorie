@@ -276,6 +276,12 @@ describe('panel voice section', { concurrency: false }, () => {
 
   test('calibration: cancel, then steps through to saved, a weak step repeats, and reset', async () => {
     await openFold('calibration');
+    // the wording: each vowel step says to hold the sound in its example word, for the whole step
+    const labels = await page.evaluate(`[...document.querySelectorAll('#calib-steps li > span:first-child')].map(s => s.textContent)`);
+    for (const word of ['father', 'see', 'food', 'bed', 'go']) {
+      assert.ok(labels.some(l => l.includes('Hold the vowel in') && l.includes(word)), `no hold instruction for "${word}": ${labels.join(' | ')}`);
+    }
+    assert.ok(!labels.some(l => l.includes('Say ')), 'a step still says to say the word once');
     await clickIn('calib-start');
     await waitSent({ t: 'calibrate', op: 'start' });
     await until('calibration started', `document.querySelector('#calib-steps li.now') !== null`);
@@ -285,15 +291,16 @@ describe('panel voice section', { concurrency: false }, () => {
     await until('cancel ends with the saved calibration unchanged', `${text('calib-note')}.startsWith('Cancelled')`, 5000);
     await until('no step shown after cancel', `document.querySelector('#calib-steps li.now') === null`);
 
-    // record every step and every note as the panel shows them, so fast steps are not missed
+    // log what the panel shows at each change: the current step and the note
     await page.evaluate(`(() => {
-      window.__steps = []; window.__notes = [];
-      const steps = document.getElementById('calib-steps'), note = document.getElementById('calib-note');
-      new MutationObserver(() => {
-        const key = document.querySelector('#calib-steps li.now')?.dataset.key;
-        if (key && window.__steps.at(-1) !== key) window.__steps.push(key);
-      }).observe(steps, { subtree: true, attributes: true, childList: true });
-      new MutationObserver(() => window.__notes.push(note.textContent)).observe(note, { childList: true, characterData: true, subtree: true });
+      window.__log = [];
+      const snap = () => {
+        const step = document.querySelector('#calib-steps li.now')?.dataset.key || '';
+        const note = document.getElementById('calib-note').textContent;
+        const last = window.__log.at(-1);
+        if (!last || last.step !== step || last.note !== note) window.__log.push({ step, note });
+      };
+      new MutationObserver(snap).observe(document.getElementById('calibration'), { subtree: true, attributes: true, childList: true, characterData: true });
     })()`);
     // a full run, with one weak talk step that must repeat
     mock.command('weak');
@@ -305,11 +312,17 @@ describe('panel voice section', { concurrency: false }, () => {
     assert.equal(await page.evaluate(`document.getElementById('calib-cancel').disabled`), false, 'Cancel was disabled while saving');
     assert.equal(await page.evaluate(`document.querySelectorAll('#calib-steps li.done').length`), 7, 'steps not all done while saving');
     await until('calibration saved', `${text('calib-saved')}.includes('saved and in use')`, 8000);
-    const steps = await page.evaluate('window.__steps');
+    const log = await page.evaluate('window.__log');
+    const steps = [];
+    for (const { step } of log) if (step && steps.at(-1) !== step) steps.push(step);
     assert.equal(steps.join(' '), 'quiet talk aa ih ou ee oh', `steps seen: ${steps.join(' ')}`);
-    const notes = await page.evaluate('window.__notes');
-    assert.ok(notes.some(n => n.includes('not clear enough')), 'the weak talk step did not say it repeats');
-    assert.ok(!notes.some(n => n.includes('Stopped before it finished')), 'a finished run was reported as stopped during the fit');
+    // the weak talk step: the repeat says so, at full length, until the next step starts
+    const weakAt = log.findIndex(e => e.note.includes('repeats from the start'));
+    assert.ok(weakAt >= 0, 'the weak talk step did not say it repeats');
+    assert.ok(log.slice(weakAt).filter(e => e.step === 'talk').every(e => e.note.includes('repeats from the start')), 'the repeat message cleared during the repeated talk step');
+    const aaAt = log.findIndex(e => e.step === 'aa');
+    assert.ok(log.slice(aaAt).every(e => !e.note.includes('repeats from the start')), 'the repeat message stayed after the talk step');
+    assert.ok(!log.some(e => e.note.includes('Stopped before it finished')), 'a finished run was reported as stopped during the fit');
     assert.equal(await page.evaluate(`document.querySelectorAll('#calib-steps li').length`), 7);
     await until('saved note', `${text('calib-note')}.startsWith('Calibration saved')`);
 
@@ -325,6 +338,25 @@ describe('panel voice section', { concurrency: false }, () => {
     await clickIn('calib-reset');
     await waitSent({ t: 'calibrate', op: 'reset' });
     await until('reset clears the saved calibration', `${text('calib-saved')}.startsWith('No calibration saved')`);
+  });
+
+  test('a second panel that starts calibration replaces a run that is saving', async () => {
+    await openFold('calibration');
+    await clickIn('calib-start');
+    await until('saving', `${text('calib-note')}.startsWith('Saving')`, 8000);
+    // a second panel socket starts a new run; the app sends its progress to every panel
+    await page.evaluate(`(() => {
+      const token = new URLSearchParams(location.search).get('token');
+      const other = new WebSocket('ws://' + location.host + '/ws?token=' + token + '&role=panel');
+      other.onopen = () => other.send(JSON.stringify({ t: 'calibrate', op: 'start' }));
+      window.__other = other;
+    })()`);
+    await until('progress replaces saving', `document.querySelector('#calib-steps li.now')?.dataset.key === 'quiet' && !${text('calib-note')}.startsWith('Saving')`, 4000);
+    assert.equal(await page.evaluate(`document.querySelectorAll('#calib-steps li.done').length`), 0, 'steps ticked done in a new run');
+    assert.equal(await page.evaluate(`document.getElementById('calib-cancel').disabled`), false, 'Cancel unavailable in the new run');
+    await clickIn('calib-cancel');
+    await until('new run cancelled', `${text('calib-note')}.startsWith('Cancelled')`, 5000);
+    await page.evaluate('window.__other.close()');
   });
 
   test('every fault has its own plain message and clears when fixed', async () => {

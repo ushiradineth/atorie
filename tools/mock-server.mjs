@@ -322,10 +322,11 @@ function calibTick() {
   c.t += TICK;
   if (c.t * CALIB_SPEED >= secs * 1000) {
     if (step === 'talk' && voice.weakNext) {
-      // too quiet once: report it, then repeat the step
+      // too quiet once: the app repeats the step at full length, with ok:false on every message until it passes
       voice.weakNext = false;
-      emit({ t: 'calib', step, left: 0, ok: false }, 'panel');
+      c.weak = true;
       c.t = 0;
+      emit({ t: 'calib', step, left: secs, ok: false }, 'panel');
       return;
     }
     if (c.step === CALIB_STEPS.length - 1) {
@@ -335,13 +336,14 @@ function calibTick() {
     }
     c.step++;
     c.t = 0;
+    c.weak = false;
     const next = CALIB_STEPS[c.step];
     emit({ t: 'calib', step: next[0], left: next[1], ok: true }, 'panel');
     return;
   }
   if (c.t % 200 === 0) {
     const left = round2(Math.max(0, secs - (c.t * CALIB_SPEED) / 1000));
-    emit({ t: 'calib', step, left, ok: true }, 'panel');
+    emit({ t: 'calib', step, left, ok: !c.weak }, 'panel');
   }
 }
 

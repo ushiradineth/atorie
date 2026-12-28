@@ -123,7 +123,7 @@ details.fold summary:hover{color:var(--ink)}
 
   <details class="fold" id="calibration">
     <summary>Calibration</summary>
-    <p class="hint">About 25 seconds. Mope learns your room's noise and your voice. Voice must be on.</p>
+    <p class="hint">About 25 seconds. Mope learns your room's noise and your voice. Voice must be on. Each step lasts its full time: keep making the sound until the timer ends. A quick word fails the step.</p>
     <ol class="steps" id="calib-steps"></ol>
     <p class="hint" id="calib-note" role="status"></p>
     <div class="buttons"><button id="calib-start" type="button">Start</button><button id="calib-cancel" type="button">Cancel</button><button id="calib-reset" type="button">Reset calibration</button></div>
@@ -203,11 +203,12 @@ const FAULT_TEXT = {
 const CALIB = [
   ['quiet', 'Stay silent'],
   ['talk', 'Talk normally'],
-  ['aa', 'Say \u201cfather\u201d'],
-  ['ih', 'Say \u201csee\u201d'],
-  ['ou', 'Say \u201cfood\u201d'],
-  ['ee', 'Say \u201cbed\u201d'],
-  ['oh', 'Say \u201cgo\u201d'],
+  // a vowel step is held for its whole length, so the word is the place to hold it
+  ['aa', 'Hold the vowel in \u201cfather\u201d'],
+  ['ih', 'Hold the vowel in \u201csee\u201d'],
+  ['ou', 'Hold the vowel in \u201cfood\u201d'],
+  ['ee', 'Hold the vowel in \u201cbed\u201d'],
+  ['oh', 'Hold the vowel in \u201cgo\u201d'],
 ];
 const token = new URLSearchParams(location.search).get('token') || '';
 const $ = id => document.getElementById(id);
@@ -507,6 +508,8 @@ function onCalib(m) {
       ? 'Calibration saved. Mope uses it now.'
       : 'Calibration failed. Your old calibration is kept. Check that the microphone above is the right one, then try again.';
   } else if (!voice.cancelling) {
+    // a progress step means the run is still going, so it is not saving (a second panel may have restarted it)
+    voice.saving = false;
     voice.calib = m;
     voice.calibWeak = m.ok === false;
     if (m.step === 'oh' && Number(m.left) <= 0) startSaving();
@@ -624,7 +627,12 @@ function renderMeter() {
   fill.style.width = meterPos(m.db);
   out.textContent = `${Math.round(m.db)} dB${m.speech ? ', speech' : ''}`;
 }
-const CALIB_WEAK = 'That step was not clear enough, so it repeats. Stay silent for the quiet step; speak clearly and close to the mic for the others.';
+// what to change, per step. The step restarts at full length, so the message says so.
+function weakText(step) {
+  if (step === 'quiet') return 'Too much sound during the quiet step. Stay silent. This step repeats from the start.';
+  if (step === 'talk') return 'Not enough speech during the talk step, so it repeats from the start. Keep talking until the time runs out.';
+  return 'Not enough sound on this vowel, so it repeats from the start. Keep holding the vowel sound until the time runs out.';
+}
 function renderCalib() {
   const list = $('calib-steps');
   if (!list.childElementCount) {
@@ -650,7 +658,7 @@ function renderCalib() {
   const note = $('calib-note');
   if (voice.cancelling) note.textContent = 'Cancelling\u2026';
   else if (voice.saving) note.textContent = 'Saving. All steps are done and the profile is being fitted. This can take a while.';
-  else if (voice.calib) note.textContent = voice.calibWeak ? CALIB_WEAK : '';
+  else if (voice.calib) note.textContent = voice.calibWeak ? weakText(voice.calib.step) : '';
   else note.textContent = voice.calibEnd;
   const busy = !!voice.calib || voice.saving || voice.cancelling;
   $('calib-start').disabled = !linkUp || !voice.on || busy;
