@@ -80,9 +80,10 @@ Mope does not download it for you.
 3. Rename it to `sensevoice-small.int8.onnx` and put it next to `mope-voice.exe`. In the zip, that is the
    same folder as `mope.exe`. Then turn Voice off and on in the panel.
 
-Without the file, voice still moves his mouth. His mood changes only between calm and excited. Memory is
-the part that depends on the file. With it, the voice program uses about 325 MB while voice is on. Without it,
-far less: about 21 MB peak, measured on a Mac.
+Without the file, voice still moves his mouth. His mood changes only between calm and excited. Memory and CPU
+depend on the file. On Windows 11, with the file, the voice program peaks at about 509 MB of memory and uses
+about 19% of one CPU core while voice is on. Without it, it peaks at 16 to 21 MB and uses 2 to 5% of one core.
+These were measured on a recorded speech file played in real time, so your PC may differ.
 
 ### Tuning
 
@@ -145,15 +146,39 @@ so in that case tracking simply sees nothing from that game.
 
 ## Status
 
-**Voice on Windows: not run yet.** Update this line when the voice checks in
-[docs/windows-checklist.md](docs/windows-checklist.md) pass.
+Tested on Windows 11 with OBS 33.0.3, on 2026-12-28. The full list, with each result, is in
+[docs/windows-checklist.md](docs/windows-checklist.md).
 
-Checked on a Windows 11 PC in OBS, before the voice work: the overlay is see-through (a source behind it shows
-through), live changes and colours show at once, and the Browser source connects. The input program followed
-the keyboard and mouse, the Keyboard and Mouse switches worked, and Ctrl+Alt+F9 stopped it. Still open for
-Windows: the panel as an OBS dock, the exported file as a Local File source, the **Copy OBS URL** button inside
-OBS, and the tracking checks with Notepad and Minecraft. The full list is in
-[docs/windows-checklist.md](docs/windows-checklist.md), with the checks a script can run over SSH marked.
+**Passed:**
+
+- In OBS, the overlay is see-through, and a source behind it shows through. Scene and colour changes from the panel
+  show at once, and the Browser source connects.
+- The exported file shows as a Local File source with Mope closed, and it has no outside links or Google Fonts.
+- Tracking: the keyboard-only and mouse-only switches each ignore the other input. Turning both off stops the
+  input program. Ctrl+Alt+F9 stops tracking, and killing `mope.exe` leaves no input program running. When another
+  program holds Ctrl+Alt+F9, the panel reports it.
+- The input program follows real keys and mouse movement: letters reach the block ids, and the mouse moves show.
+- The zip's files match the build, and the three programs have the expected SHA-256.
+- The voice program lists microphones and exits. A recorded speech file opens the mouth in every phrase and
+  closes it in every pause. With the emotion file, the model loads with no fault.
+- The voice program exits 4 to 20 ms after its input closes. Voice off stops it in about 43 ms, and no copy is left
+  running.
+- Memory and CPU are in [Mood from voice](#mood-from-voice-optional-emotion-file).
+
+**Partly:** the real microphone was found and opened, but voice reported `silent`. Windows' own meter also read
+zero while other programs had the microphone open. The microphone was most likely muted on the device. So live
+speech through a real microphone is still untested.
+
+**Still open:**
+
+- Live speech through the real microphone. This comes first.
+- The panel as an OBS dock, the **Copy OBS URL** button inside OBS, and an OBS restart.
+- Mood: the emotion file in the panel, and a test with a clearly happy or angry voice.
+- Killing `mope.exe` with voice on, and the order of what the panel receives on connect.
+- Unplugging the microphone, changing the default microphone, OBS and Discord sharing it, exclusive mode, and
+  blocked microphone access.
+- CPU next to a game, lip sync by eye, and anti-cheat.
+- Keyboard and mouse tracking in Notepad and Minecraft, session lock, device removal, and a game run as administrator.
 
 ## Development
 
@@ -227,7 +252,7 @@ Section numbers refer to [docs/plans/voice.md](docs/plans/voice.md).
 - The server binds to 127.0.0.1 only, and checks both the token and the Origin header.
 - Tracking is off at every launch, and off means the input program is not running.
 - Input is listen-only: no drivers, no injection, no hooks into game processes, no game memory.
-- The Windows build is a cross-build from macOS. It has not been run on Windows except as listed in Status.
+- The Windows build is a cross-build from macOS. What has run on Windows is listed in Status.
 - Riot games are the streamer's decision, after asking Riot support.
 
 ### Licences
