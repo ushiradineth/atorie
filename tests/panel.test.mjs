@@ -415,8 +415,10 @@ describe('panel voice section', { concurrency: false }, () => {
     await until('voice off for basic', `${checked('voice-on')} === false`);
     await clickIn('voice-on');
     await until('basic mode shown', `${text('voice-state')}.includes('basic mode')`);
-    await until('voice pack hint shown', `document.getElementById('voice-mode').hidden === false`);
-    assert.equal(await page.evaluate(`document.getElementById('voice-mode').textContent.includes('sensevoice-small.int8.onnx')`), true);
+    await until('emotion file hint shown', `document.getElementById('voice-mode').hidden === false`);
+    const hint = await page.evaluate(`document.getElementById('voice-mode').textContent`);
+    assert.ok(hint.includes('sensevoice-small.int8.onnx') && hint.includes('mope-voice.exe') && hint.includes('README.txt'), hint);
+    assert.equal(hint.includes('pack'), false, 'the hint must not mention a voice pack');
     await openFold('tuning');
     assert.equal(await page.evaluate(`document.getElementById('allow-happy').disabled`), true);
     assert.equal(await page.evaluate(`document.getElementById('allow-hype').disabled`), false);
