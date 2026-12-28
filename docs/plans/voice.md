@@ -112,8 +112,37 @@ Vowel templates average the middle 40% of each phone lasting 50 ms or more. The 
 2. Distance to a template is the sum of `((x - mean) / sd)^2`. `sd` is one shared set: the vowel templates' average variance, square-rooted.
 3. `v` is `exp(-distance / 2)` over the five vowel shapes, normalised to sum 1, then smoothed over 40 ms.
 4. If m, b or p is nearer than every vowel, the target opening is 0, even during the gate's 80 ms hold.
-5. Otherwise the target is `(level - lo) / (hi - lo)`, clamped to 0..1. `lo` and `hi` are the speaker's 15th and 90th percentile speech level in dB.
+5. Otherwise the target is `(level - lo) / (hi - lo)`, clamped to 0..1. `lo` and `hi` follow the live rule below.
 6. `open` moves to the target with a time constant of 20 ms up, 35 ms down. When the gate is closed the target is 0.
+7. Last, the value sent is `open * voiceMouth`, clamped to 0..1. Nothing above sees `voiceMouth`.
+
+**`lo` and `hi`, live.** Level is the RMS of the 512-sample window in dBFS. `lo` and `hi` are the 15th and 90th percentiles of a fading histogram:
+1. 91 bins of 1 dB, centred on -90 to 0.
+2. Start: total weight 62, spread evenly over the bins from `a` to `a + w`, where `w = (hi0 - lo0) / 0.75` and `a = lo0 - 0.15 * w`.
+   Cold start uses `lo0` = -42 and `hi0` = -20. A saved profile only replaces those two numbers.
+3. Update only on confirmed speech: Silero above .3 **and** level above `voiceGate`. Provisional and held frames do not count.
+   Multiply every bin by `0.5^(1/1875)`, then add 1 to the frame's bin.
+4. `lo` and `hi` are the first bins where the running total reaches 15% and 90%. If they are less than 12 dB apart, `lo = hi - 12`.
+
+A frame is 16 ms, so the start counts as 1 s of speech and is soon outvoted: fast at first. After that the half-life is 30 s of speech: slow.
+
+Measured on 7 unseen speakers, one unbroken stream each, cold start, with the gate and closed templates running. 0 dB means sentence peaks at -8 dBFS.
+
+| Input level | Vowels past .3, first 3 s of speech (n about 50) | Vowels past .3, after 10 s (n about 1,150) | Median vowel peak, after 10 s | m / b / p below .15, after 10 s |
+|---|---|---|---|---|
+| -18 dB | 57% | 93% | .75 | 81% / 95% / 99% |
+| -12 dB | 90% | 96% | .81 | 81% / 95% / 99% |
+| -6 dB | 94% | 98% | .85 | 80% / 91% / 97% |
+| 0 dB | 96% | 98% | .87 | 79% / 91% / 97% |
+| +6 dB | 98% | 99% | .89 | 79% / 91% / 97% |
+
+- After 10 s this is as good as knowing each speaker's true range in advance (within 1 point from -12 dB up).
+- Without adapting, the same start values give 74% at -12 dB, and at +6 dB 83% of vowels sit at the maximum.
+- At -18 dB part of the speech is under the default -50 dBFS gate. The meter should make that visible.
+- A profile that is wrong by 12 dB (mic gain changed since) is back to 98 to 99% of vowels within 3 to 10 s of speech. A heavier start weight was
+  much slower, so the profile gets the same weight as the cold start.
+- **Weak spot:** if the input jumps 12 dB louder mid-stream, 88% of vowels sit at the maximum for the
+  first 10 s of speech and 48% over the next 10 s, against 24% before the jump. The mouth still moves, but looks too wide.
 
 **Closing on m, b and p, measured.** Loudness alone fails, so step 4 is required. Share of sounds where `open` fell below .15, on 7 unseen speakers:
 
@@ -122,7 +151,8 @@ Vowel templates average the middle 40% of each phone lasting 50 ms or more. The 
 | Loudness only | 19% | 40% | 77% | 100% |
 | **With closed templates** | **79%** | **89%** | **95%** | **98%** |
 
-Side effect: n, t, k and s also usually close the mouth (63% to 100%). That is acceptable on a cartoon. This test ran steps 1 to 6 without the gate.
+Side effect: n, t, k and s also usually close the mouth (63% to 100%). That is acceptable on a cartoon. This test ran steps 1 to 6
+without the gate and with each speaker's range known. The input-level table above has both added.
 
 ### Latency, sound to message
 | Step | Median | p90 |
@@ -289,9 +319,31 @@ Balanced accuracy counts happy and hype as one class.
 - Not measured: 3 s sliding windows, the smoothing and two-window guards below, and saved profiles.
 
 **Stability:**
-- Smooth the z-scores over 1.5 s. Enter at the threshold, leave at half of it.
+- Smooth each z-score once per second: `s += 0.487 * (z - s)`, which is a 1.5 s time constant. The first value is taken as is. Arousal, valence, rules and
+  `level` all use the smoothed values. With under 1.2 s of speech in the window there is no new z-score, so the last ones stay.
+- Enter at the threshold `E` in the tables. Leave when any of the mood's conditions falls to half of its number.
 - Hold a mood for at least `voiceHold` (4 s). A rival's margin must be .4 larger. Laugh and surprised may interrupt.
-- After 3 s of silence the strength fades with a 4 s time constant; neutral at about 10 s.
+- Silence is the time since the gate was last open. At 10 s the mood becomes neutral, even during a hold.
+
+**`level`, how strongly the mood shows.** One helper, where `E` is the enter threshold from the table:
+
+    e(E)       = E / voiceSense
+    part(x, E) = clamp((x - e(E)/2) / e(E), 0, 1)       0 at the leave threshold, 0.5 on entry, 1 at 1.5 times entry
+    fade       = 1 up to 3 s of silence, then exp(-(silence - 3) / 4), and 0 from 10 s
+
+| Mode | Mood | `level` |
+|---|---|---|
+| model | happy | `part(H, 1) * fade` |
+| model | hype | `min(part(H, 1), part(arousal, 0.8)) * fade` |
+| model | angry | `part(A, 1.2) * fade` |
+| model | sad | `part(S, 1.5) * fade` |
+| model | surprised | `part(U, 1.5) * fade` |
+| basic | hype | `part(prosodyArousal, 1) * fade` |
+| both | neutral | 0 |
+
+- Recompute it every second from the current smoothed values, also during a hold. A held mood can therefore fade to 0 before it is replaced.
+- `voiceSense` acts only through `e(E)`; do not multiply by it again. Round to two decimals only when sending.
+- On the test clips, unsmoothed, the median level on entry was .76 to .99 acted and .66 to .98 conversational, so 1 is common.
 
 **Calibration (optional, about 25 s):** stay quiet 3 s; talk normally 10 s; then hold the five sounds in the section 2 table for 2 s each.
 It saves only numbers: noise level, `lo` and `hi`, five vowel templates (each half generic, half theirs), and mean and sd of the features.
@@ -334,7 +386,9 @@ Changing the mic restarts the program. Other settings go over stdin, so the base
 
 ### mope -> overlay
 - `mouth`, `mood` and `laugh`, unchanged.
-- `{"t":"hush"}` when voice stops for any reason: close the mouth, forget the voice mood. Do not reuse `release`, which lets go of held keys.
+- `{"t":"hush"}` when voice stops for any reason: close the mouth, end the laugh, forget the voice mood. Do not reuse `release`, which lets go of held keys.
+- The overlay does the same reset **itself** when its socket closes, because no `hush` can arrive then. It also does it on a `state` with `voice` false, in case
+  it missed the `hush`. Closing the socket still releases the keys, as today.
 - `{"t":"state","kb":false,"mouse":false,"voice":false}`: `voice` is new. Never saved.
 
 ### mope -> panel
@@ -344,6 +398,26 @@ Changing the mic restarts the program. Other settings go over stdin, so the base
     {"t":"voiceprofile","saved":true}
 
 Mic names can contain a person's name, so `mics` goes to panels only and is never logged. The profile data itself never goes to a page.
+
+### What mope resends
+On every connect, and again when a page has fallen too far behind (`server.rs` uses the same snapshot for both). In this order:
+
+| | Overlay | Panel |
+|---|---|---|
+| `config`, then `state` | always | always |
+| last `mood`, then last `laugh` | if voice is on | if voice is on |
+| `presets` | - | always, as today |
+| last `ready` | - | if voice is on and one has arrived |
+| last `fault` | - | always. `none` if there is none |
+| `mics` | - | always: the last known list, with `selected`. Empty until a panel has asked |
+| `voiceprofile` | - | always |
+
+- `mood` and `laugh` are sent even when neutral or off, so a page that fell behind drops a stale one. Before the first real one, send
+  `{"t":"mood","mood":"neutral","level":0,"arousal":0,"valence":0}` and `{"t":"laugh","on":false}`.
+- `mouth`, `meter` and `calib` are not resent. The next one arrives within a fraction of a second.
+- `mope` forgets the last `mood`, `laugh` and `ready` when voice stops. It keeps the last `fault`, so the panel can say why it stopped.
+- Connecting never starts `mope-voice`. The panel sends `{"t":"mics"}` when its voice section opens, and only that runs `mope-voice --list`.
+- Two existing tests count the snapshot frames (2 and 3) and must be updated.
 
 ### Panel -> mope
     {"t":"voice","on":true}
@@ -410,7 +484,7 @@ The mouth sits just above the sweater collar in the reference image, so fix the 
 
 - **Brows** are new. The fringe and glasses fill that area, so draw them in front of the hair, cartoon style. Hidden when neutral.
 - **Talking motion** is most of the VTuber feel: head nods on loud syllables, slight tilt that changes between phrases, body follows a moment later.
-- Scale every mood by `level` and blend over about 250 ms. Typing paws, blinking and glasses keep working in every mood.
+- Scale every mood by `level` (a manual mood counts as 1) and blend over about 250 ms. Typing paws, blinking and glasses keep working in every mood.
 - All 9 outfits must be checked: hats and the hoodie can cover brows.
 
 These proportions are a design proposal and have not been drawn. The owner should approve screenshots before merge.
@@ -433,6 +507,12 @@ No person needed. `cargo test` uses small committed clips; the larger sets run f
 | Same, calibrated with one vowel per shape | >= .65, worst >= .50 | .69, .56 |
 | `open` falls below .15 on m / b / p | >= 70% / 80% / 85% | 79% / 89% / 95% |
 | Vowels that open past .3 | >= 95% | 98% |
+| Cold start, live range, after 10 s of speech, input at -12 / -6 / 0 / +6 dB: vowels past .3 | >= 93% at each | 96% / 98% / 98% / 99% |
+| Same: median vowel peak | .75 to .95 at each | .81 / .85 / .87 / .89 |
+| Same: m, b, p below .15 | >= 70% / 80% / 85% at each | worst level 79% / 91% / 97% |
+| Cold start, first 3 s of speech, same four levels: vowels past .3 | >= 85% at each | 90% / 94% / 96% / 98% |
+| Saved profile wrong by +12 or -12 dB, speech from 3 to 10 s: vowels past .3 | >= 93% | 99% / 99% |
+| `voiceMouth` 2 or .5 on the same clip | exactly the `voiceMouth` 1 output times 2 or .5, clamped | by design |
 | Vowel frames with the mouth open | >= .95 | .99 |
 | Keyboard and mouse: mouth open | <= 2% of time | 0% |
 | Breath: mouth open | <= 6% | 3% |
@@ -447,10 +527,25 @@ No person needed. `cargo test` uses small committed clips; the larger sets run f
 | Basic on conversational clips: hype on neutral clips | <= 10% | 4% |
 | Basic: moods other than neutral and hype, any `laugh`, or valence not 0 | none | by design |
 | Formulas in section 5, steps 1 to 3 | fixed z-score inputs give hand-worked answers | not measured |
+| `level`, hand-worked | the examples below, to two decimals | worked by hand |
+| Socket closes during a mood, an open mouth and a laugh | overlay returns to the voice-off picture without a `hush`; keys released | not measured |
+| Snapshot on connect | exactly the frames and order in section 6, for both roles, voice on and off | not measured |
 | Mood changes on 10 minutes of neutral reading | <= 2 a minute | not measured |
 | Any mood after silence | neutral within 12 s | not measured |
 | Emotion thread | <= 20% of one core | 18% on M2 |
 | Voice off: screenshots | pixel-identical to baseline | not measured |
+
+`level` examples. Values are after smoothing, and silence is 0 s unless stated:
+
+| Mode, mood | `voiceSense` | Input | Working | `level` |
+|---|---|---|---|---|
+| model, angry | 1 | A = 1.5 | (1.5 - .6) / 1.2 | .75 |
+| same, 5 s of silence | 1 | A = 1.5 | .75 x exp(-2/4) = .75 x .607 | .45 |
+| model, angry | 2 | A = .8 | (.8 - .3) / .6 | .83 |
+| model, hype | 1 | H = 1.3, arousal = .92 | min((1.3 - .5) / 1, (.92 - .4) / .8) = min(.8, .65) | .65 |
+| model, happy, during a hold | 1 | H = .4 | (.4 - .5) / 1 is below 0 | 0 |
+| basic, hype | 1 | prosodyArousal = 1.1 | (1.1 - .5) / 1 | .60 |
+| any mood, 10 s of silence | any | any | fade is 0, mood is neutral | 0 |
 
 Also test: output contains only the allowed keys and types; no transcript, file path or mic name on stderr; stdin close ends the program within 500 ms;
 `mope.exe` and `mope-input.exe` import no audio API; `mope-voice.exe` imports none of the six input APIs.
@@ -460,18 +555,36 @@ next to a game, lip-sync by eye in a recording, and whether anti-cheat objects.
 
 ## 9. Tasks
 
-Import of the `mope` tree must land first. Then T1; T2 to T6 can run side by side; T7 and T8 last.
+The finished work lands in `/Users/shu/Code/mope` as branch `voice`.
+Import of the `mope` tree must land first. Then T1; T2 to T6 can run side by side; T7 and T8 last. Paths without a folder are in `app/mope-voice/`.
 
 | # | Task | Owns | Needs | Proof |
 |---|---|---|---|---|
-| T1 | Contract: write section 6 into the spec. New crate with argument parsing, stdin/stdout, message types, and empty `mouth` and `emotion` modules with fixed signatures | `docs/SPEC.md`, `CLAUDE.md`, `app/Cargo.toml`, `app/Cargo.lock`, `app/mope-voice/{Cargo.toml,src/main.rs,src/wire.rs,src/mouth/mod.rs,src/emotion/mod.rs}` with all dependencies declared | import | Builds for Mac and Windows; a test for every message; exits when stdin closes |
+| T1 | Contract. **Stubs** with fixed signatures: `audio`, `mouth`, `emotion`. **Finished code:** program start, engine, calibration, messages. Section 6 goes into the spec | `docs/SPEC.md`, `CLAUDE.md`, `app/Cargo.toml`, `app/Cargo.lock`, `Cargo.toml` with all dependencies, `src/main.rs`, `src/wire.rs`, `src/engine.rs`, `src/calib.rs`. Creates `src/audio/mod.rs`, `src/mouth/mod.rs`, `src/emotion/mod.rs`, then hands them to T2, T3 and T4 | import | Builds for Mac and Windows. A test for every message. Exits when stdin closes. Engine and calibration tests with fake modules, listed below |
 | T2 | Capture: mic list, stream, reconnect, resample, WAV input, faults | `app/mope-voice/src/audio/` | T1 | WAV in at 44.1 and 48 kHz gives the same tone at 16 kHz; fake-device tests for lost, busy and default change; Mac mic runs 10 minutes |
-| T3 | Mouth: gate, MFCC, templates, calibration of vowels | `src/mouth/`, `assets/silero_vad.onnx`, `assets/vowels.json`, `tests/mouth.rs`, `tests/clips/`, `tools/voice-templates.py` | T1 | Mouth rows of section 8, including m, b and p with the gate running |
-| T4 | Emotion: prosody, SenseVoice features and tags, baseline, mood rules | `src/emotion/`, `tests/emotion.rs` | T1 | Emotion rows of section 8; missing and corrupt model both give `basic`; no text decoded |
-| T5 | Server: child runner shared with tracking, voice child, routing, config, upgrade | `app/mope/src/{child,voice,tracking,app,protocol,config,settings,main,export}.rs` | T1 | Existing tests pass; fake child tests as in `tracking.rs`; old `settings.json` keeps its token; voice off at launch; stopping voice does not release keys; export holds no mic id |
-| T6 | Character: mouth, brows, moods, talking motion, mood order | `overlay/index.html`, `overlay/options.js` | T1 | `tools/shots.mjs`: voice-off shots identical; sheet of 6 moods x 6 mouths x 9 outfits for owner approval; `hush` returns to baseline |
+| T3 | Mouth: gate, MFCC, templates, live `lo` and `hi`, fitting a vowel template from given frames | `src/mouth/`, `assets/silero_vad.onnx`, `assets/vowels.json`, `tests/mouth.rs`, `tests/clips/`, `tools/voice-templates.py` | T1 | Mouth rows of section 8, including the four input levels |
+| T4 | Emotion: prosody, SenseVoice features and tags, baseline, mood rules, `level` | `src/emotion/`, `tests/emotion.rs` | T1 | Emotion rows of section 8, including the `level` examples; missing and corrupt model both give `basic`; no text decoded |
+| T5 | Server: child runner shared with tracking, voice child, routing, config, upgrade | `app/mope/src/{child,voice,tracking,app,protocol,config,settings,main,export}.rs` | T1 | Existing tests pass; fake child tests as in `tracking.rs`; old `settings.json` keeps its token; voice off at launch; stopping voice does not release keys; export holds no mic id; snapshot matches the section 6 table |
+| T6 | Character: mouth, brows, moods, talking motion, mood order | `overlay/index.html`, `overlay/options.js` | T1 | `tools/shots.mjs`: voice-off shots identical; sheet of 6 moods x 6 mouths x 9 outfits for owner approval; `hush`, a closed socket, and `state` with `voice` false each return to baseline |
 | T7 | Panel and mock: voice section, meter, calibration, fake voice | `overlay/panel.html`, `tools/mock-server.mjs` | T5, T6 | Works at 300 px; switch shows server state; every fault has a plain message; calibration shows example words; in `basic` the unavailable moods are disabled with the reason |
 | T8 | Evaluate, package, Windows check | `tools/voice-eval.*`, `README.md`, `licences/`, voice pack | all | Section 8 table filled in; person's checklist done on Windows |
+
+**T1 in detail**
+
+| File | State after T1 | What it does |
+|---|---|---|
+| `src/audio/mod.rs` | stub | List mics; open a mic or WAV and deliver 16 kHz mono in blocks of 256 samples; report faults |
+| `src/mouth/mod.rs` | stub | Take one block, return `open`, `v`, level, noise and confirmed-speech. Accept tune values and a saved profile. Fit one vowel template from blocks; report noise, `lo` and `hi` |
+| `src/emotion/mod.rs` | stub | Take blocks plus the speech flag, return mood, level, arousal, valence and laugh when they change. Accept tune values and a saved profile. Report feature means and sds. Say whether it runs as `model` or `basic` |
+| `src/engine.rs` | finished | Moves audio to mouth and emotion and results to stdout, at the rates in section 6. Applies `tune`. Keeps slow emotion work off the mouth's thread |
+| `src/calib.rs` | finished | Runs the steps, repeats weak ones, handles cancel, and builds, checks and loads the one combined profile from the mouth and emotion parts |
+| `src/main.rs` | finished | Arguments, stdin, stdout, exit |
+
+T1 tests with fake modules: a full calibration gives the seven steps in order, then `done` and one `profile` under 4 KB; a weak step repeats; cancel and failure keep the old
+profile; a profile saved and loaded is unchanged; `tune` reaches both modules without a restart; a slow fake emotion module does not delay `mouth` lines;
+`mouth` obeys its rate limit but sends opening and closing at once.
+
+T2, T3 and T4 replace the stub bodies and may add files beside them. They do not change a signature or any file T1 owns; if one is wrong, it goes back to T1.
 
 Notes for whoever does them:
 - **T3 before T4 if only one agent is free.** The mouth is the larger visible win, and it works without the model.
@@ -481,12 +594,19 @@ Notes for whoever does them:
 - **T8, voice pack:** a separate zip with `sensevoice-small.int8.onnx`, its licence, attribution and checksum, unzipped beside the exe. Mope never downloads
   anything itself. Tested file, SHA-256: `c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51`.
 
+## Known from the earlier OBS test on Windows
+Reported as passed by the project owner's side; not re-run for this plan. It used `mope` without voice.
+- The overlay is transparent in OBS.
+- Scene and colour changes show live.
+- The Browser Source passes the socket's Origin check. The voice messages use the same socket, so they need no change there.
+
 ## Unverified
-- Anything on Windows: capture, `rten` speed on x86, memory, mic permission errors, anti-cheat.
+- Everything in `mope-voice` on Windows: capture, `rten` speed on x86, memory, mic permission errors, anti-cheat.
 - Lip-sync delay through OBS. If OBS delays the mic, the mouth may lead the sound; a delay setting could be added later.
 - Emotion on real streamer speech, in any language but English, or over a long session. Samples were small: 738 and 531 clips.
 - Section 5 on live 3 s windows with smoothing, holds and guards: the scores are one decision per clip. Also the look of everything in section 7.
-- Closing on m, b and p with the gate and the overlay's own easing added, and calibration from vowels a person holds on purpose.
+- Closing on m, b and p after the overlay's own easing is added, and calibration from vowels a person holds on purpose.
+- The first 3 s of speech rest on few sounds: about 50 vowels, 7 to 16 p, and almost no m or b.
 - Terms of the third-party ONNX conversion, and of the training data behind the superb and Dpngtm models.
 
 ## Sources
