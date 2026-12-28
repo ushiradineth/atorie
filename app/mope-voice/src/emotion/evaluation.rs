@@ -19,6 +19,11 @@ const ARCTIC_TUNE: [&str; 3] = ["awb", "bdl", "clb"];
 const ARCTIC_REPORT: [&str; 4] = ["jmk", "ksp", "rms", "slt"];
 /// Reading length per speaker, in seconds of source audio.
 const READING_SECONDS: usize = 180;
+/// Paced gate for neutral reading (voice.md section 8): the mean over the report speakers must be
+/// at most 2.0 a minute, and no speaker above 2.67 (eight changes in three minutes). Three minutes
+/// per speaker resolves only .33 a minute, so a hard 2.0 per speaker measures jitter.
+const MOOD_CHANGES_MAX_MEAN: f64 = 2.0;
+const MOOD_CHANGES_MAX_SPEAKER: f64 = 2.67;
 /// Normal inference cost, and the cost of a PC twice as slow again (plan section 3).
 const NORMAL_COST: Duration = Duration::from_millis(200);
 const SLOW_COST: Duration = Duration::from_millis(500);
@@ -425,25 +430,43 @@ fn variants() -> Vec<(String, Params)> {
     let shipped = Params::default();
     let original_floor = [1., 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5];
     vec![
-        ("shipped".to_string(), shipped),
+        // Shipped rules: basic hype needs three windows (Params::default).
+        ("shipped (basic three windows)".to_string(), shipped),
+        // The two-window basic setting, as documented in voice.md section 5.
+        (
+            "basic two windows".into(),
+            Params {
+                basic_run: 2,
+                ..shipped
+            },
+        ),
+        // Model-mode candidates for the 2-a-minute gate. Basic is unaffected by these two.
+        (
+            "model: neutral gap 5 s".into(),
+            Params {
+                neutral_gap: 5.,
+                ..shipped
+            },
+        ),
+        (
+            "model: hold 6 s".into(),
+            Params {
+                hold_floor: 6.,
+                ..shipped
+            },
+        ),
+        (
+            "model: neutral gap 5 s + hold 6 s".into(),
+            Params {
+                neutral_gap: 5.,
+                hold_floor: 6.,
+                ..shipped
+            },
+        ),
         (
             "absolute floors only".into(),
             Params {
                 floor: original_floor,
-                ..shipped
-            },
-        ),
-        (
-            "basic three windows".into(),
-            Params {
-                basic_run: 3,
-                ..shipped
-            },
-        ),
-        (
-            "basic four windows".into(),
-            Params {
-                basic_run: 4,
                 ..shipped
             },
         ),
@@ -460,6 +483,7 @@ fn variants() -> Vec<(String, Params)> {
                 floor: original_floor,
                 p_min: [0.; 5],
                 basic_run: 1,
+                ..shipped
             },
         ),
     ]
@@ -674,8 +698,10 @@ fn neutral_reading_and_cpu_paced() {
                 p.stream.max_run.as_millis(),
                 p.worst_lag.as_millis()
             );
-            if p.stream.per_minute() > 2. {
-                failures.push(format!("{spk}: mood changes above 2 a minute"));
+            if p.stream.per_minute() > MOOD_CHANGES_MAX_SPEAKER {
+                failures.push(format!(
+                    "{spk}: mood changes above {MOOD_CHANGES_MAX_SPEAKER} a minute"
+                ));
             }
             if p.worst_lag >= Duration::from_secs(1) {
                 failures.push(format!("{spk}: analysis fell behind the audio"));
@@ -684,6 +710,20 @@ fn neutral_reading_and_cpu_paced() {
         eprintln!(
             "paced reading mode={mode:?}: cpu_share_per_instance={share:.4} wall_seconds={elapsed:.1}"
         );
+        // Gate: mean over the report speakers, plus a per-speaker ceiling. A hard 2.0 per speaker
+        // measures jitter: three minutes resolves only .33 a minute, so one change either way moves a
+        // speaker across 2.0. The owner's 2-a-minute target is the mean; no speaker may be far above it.
+        let mean = results
+            .iter()
+            .map(|(_, p)| p.stream.per_minute())
+            .sum::<f64>()
+            / results.len() as f64;
+        eprintln!("paced reading mode={mode:?}: mean_changes_per_minute={mean:.2}");
+        if mean > MOOD_CHANGES_MAX_MEAN {
+            failures.push(format!(
+                "mean mood changes {mean:.2} above {MOOD_CHANGES_MAX_MEAN}"
+            ));
+        }
         if share > 0.20 {
             failures.push("emotion CPU share exceeds 20%".into());
         }
