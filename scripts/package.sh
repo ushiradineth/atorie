@@ -289,6 +289,19 @@ is allowed there. For those games, use the exported file with Mope closed. Mope 
 EOF
 }
 
+stash=""      # a model set aside during a rebuild; global so the EXIT trap can see it
+in_pack=no    # yes when the model being packaged was already inside dist/mope
+
+# Puts a model that was set aside back into dist/mope. Runs on every exit path once it has been set aside.
+restore_model() {
+  if [ -n "${stash:-}" ] && [ -f "$stash" ]; then
+    mkdir -p "$pack"
+    mv "$stash" "$pack/$model_name"
+    echo "kept the model at $pack/$model_name" >&2
+  fi
+  stash=""
+}
+
 main() {
   local model="${1:-}" status listing
   if [ -n "$model" ]; then
@@ -315,6 +328,25 @@ main() {
 
   check_all_imports "$release"
 
+  # A model that already sits inside dist/mope (the owner's copy from an earlier run) would be deleted by the
+  # rebuild below. Move it into dist/ first, and put it back on every exit path.
+  if [ -n "$model" ]; then
+    mkdir -p "$dist"
+    local dist_real pack_real model_real
+    dist_real="$(cd "$dist" && pwd -P)"
+    pack_real="$dist_real/mope"
+    model_real="$(node -e 'process.stdout.write(require("fs").realpathSync(process.argv[1]))' "$model")"
+    case "$model_real" in
+      "$pack_real"/*)
+        stash="$dist_real/.model-keep.$$.onnx"
+        mv "$model_real" "$stash"
+        in_pack=yes
+        trap restore_model EXIT
+        echo "model was inside dist/mope; set aside while the folder is rebuilt"
+        ;;
+    esac
+  fi
+
   rm -rf "$pack" "$zip_path"
   mkdir -p "$pack/licences"
   cp "$release/mope.exe" "$release/mope-input.exe" "$release/mope-voice.exe" "$pack/"
@@ -332,9 +364,16 @@ main() {
     *.onnx*) fail "the zip contains a model file; not allowed" ;;
   esac
 
-  if [ -n "$model" ]; then
+  if [ "$in_pack" = yes ]; then
+    restore_model
+  elif [ -n "$model" ]; then
     cp "$model" "$pack/$model_name"
-    echo "copied the model to $pack/$model_name for the owner's use (not in the zip)"
+  fi
+  if [ -n "$model" ]; then
+    local final
+    final="$(shasum -a 256 "$pack/$model_name" | awk '{print $1}')"
+    [ "$final" = "$model_sha256" ] || fail "the model in $pack is not intact (SHA-256 $final)"
+    echo "model at $pack/$model_name: SHA-256 $final (owner's use, not in the zip)"
   fi
 
   echo "wrote $zip_path"
