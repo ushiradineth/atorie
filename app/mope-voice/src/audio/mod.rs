@@ -13,6 +13,10 @@ pub const SAMPLE_RATE: u64 = 16000;
 pub const BLOCK_SIZE: usize = 256;
 const RETRY: Duration = Duration::from_secs(2);
 const RING_SAMPLES: usize = 32768;
+const INVALIDATED: u8 = 1;
+const LOST: u8 = 2;
+const BUSY: u8 = 3;
+const DENIED: u8 = 4;
 
 #[derive(Clone, Debug)]
 pub struct Block {
@@ -117,43 +121,39 @@ pub fn open(options: Options) -> Stream {
 }
 
 fn run_mic(id: String, tx: &SyncSender<Event>, stop: &AtomicBool) {
-    let mut last_fault = None;
+    let mut session = CaptureSession::default();
     while !stop.load(Ordering::Acquire) {
         let host = cpal::default_host();
-        let default_id = host
-            .default_input_device()
-            .and_then(|device| device.id().ok())
-            .map(|device_id| device_id.to_string());
-        let available = host
-            .input_devices()
-            .ok()
-            .into_iter()
-            .flatten()
-            .filter_map(|device| device.id().ok())
-            .map(|device_id| device_id.to_string())
-            .collect::<Vec<_>>();
-        let selected = resolve_id(&id, default_id.as_deref(), &available);
-        let device = match selected {
-            Ok(device_id) => device_id
-                .parse::<cpal::DeviceId>()
-                .ok()
-                .and_then(|device_id| host.device_by_id(&device_id)),
-            Err(fault) => {
-                publish_fault(tx, &mut last_fault, fault);
-                sleep_retry(stop);
-                continue;
-            }
-        };
+        // Keep CPAL's default handle intact so backends with a default-device monitor can
+        // follow route changes. Specific IDs remain pinned and are resolved independently.
+        let device = choose_device(
+            &id,
+            || host.default_input_device(),
+            |requested| {
+                requested
+                    .parse::<cpal::DeviceId>()
+                    .ok()
+                    .and_then(|device_id| host.device_by_id(&device_id))
+            },
+        );
         let Some(device) = device else {
-            publish_fault(tx, &mut last_fault, Fault::Lost);
-            sleep_retry(stop);
+            session.fault(
+                tx,
+                if id == "default" {
+                    Fault::NoMic
+                } else {
+                    Fault::Lost
+                },
+            );
+            session.retry(stop);
             continue;
         };
+        let opened_id = device.id().ok().map(|device_id| device_id.to_string());
         let config = match device.default_input_config() {
             Ok(config) => config,
             Err(error) => {
-                publish_fault(tx, &mut last_fault, map_fault(error));
-                sleep_retry(stop);
+                session.fault(tx, map_fault(error));
+                session.retry(stop);
                 continue;
             }
         };
@@ -163,44 +163,57 @@ fn run_mic(id: String, tx: &SyncSender<Event>, stop: &AtomicBool) {
         let stream = match build {
             Ok(stream) => stream,
             Err(error) => {
-                publish_fault(tx, &mut last_fault, map_fault(error));
-                sleep_retry(stop);
+                session.fault(tx, map_fault(error));
+                session.retry(stop);
                 continue;
             }
         };
         if let Err(error) = stream.play() {
-            publish_fault(tx, &mut last_fault, map_fault(error));
-            sleep_retry(stop);
+            session.fault(tx, map_fault(error));
+            session.retry(stop);
             continue;
         }
-        if tx.send(Event::Opened).is_err() {
+        if !session.opened(tx) {
             return;
         }
-        last_fault = None;
         let rate = config.sample_rate() as usize;
         let channels = config.channels() as usize;
         let format = config.sample_format();
-        let mut pipeline = match Pipeline::new(rate, channels) {
+        let mut pipeline = match Pipeline::new(rate, channels, session.next_start) {
             Ok(pipeline) => pipeline,
             Err(_) => {
-                publish_fault(tx, &mut last_fault, Fault::Lost);
-                sleep_retry(stop);
+                session.fault(tx, Fault::Lost);
+                session.retry(stop);
                 continue;
             }
         };
         let mut silent_since = Instant::now();
         let mut is_silent = false;
+        let mut last_default_check = Instant::now();
         loop {
             if stop.load(Ordering::Acquire) {
                 return;
             }
-            match signal.swap(0, Ordering::AcqRel) {
-                1 => break,
-                2 => {
-                    publish_fault(tx, &mut last_fault, Fault::Lost);
+            if session.recovering && session.fault(tx, Fault::None) {
+                session.recovering = false;
+            }
+            match callback_action(signal.swap(0, Ordering::AcqRel)) {
+                CaptureAction::Ignore => {}
+                CaptureAction::Rebuild => break,
+                CaptureAction::Fault(fault) => {
+                    session.fault(tx, fault);
                     break;
                 }
-                _ => {}
+            }
+            if id == "default" && last_default_check.elapsed() >= Duration::from_millis(250) {
+                last_default_check = Instant::now();
+                let current_id = cpal::default_host()
+                    .default_input_device()
+                    .and_then(|device| device.id().ok())
+                    .map(|device_id| device_id.to_string());
+                if default_changed(&id, opened_id.as_deref(), current_id.as_deref()) {
+                    break;
+                }
             }
             let mut samples = Vec::with_capacity(2048);
             while let Ok(sample) = consumer.pop() {
@@ -213,15 +226,14 @@ fn run_mic(id: String, tx: &SyncSender<Event>, stop: &AtomicBool) {
                 {
                     silent_since = Instant::now();
                     if is_silent {
-                        publish_fault(tx, &mut last_fault, Fault::None);
-                        last_fault = None;
+                        session.fault(tx, Fault::None);
                         is_silent = false;
                     }
                 }
                 pipeline.push_raw(&samples, channels, format, samples.len() / channels, tx);
             }
             if !is_silent && silent_since.elapsed() >= Duration::from_secs(3) {
-                publish_fault(tx, &mut last_fault, Fault::Silent);
+                session.fault(tx, Fault::Silent);
                 is_silent = true;
             }
             thread::sleep(Duration::from_millis(4));
@@ -230,9 +242,10 @@ fn run_mic(id: String, tx: &SyncSender<Event>, stop: &AtomicBool) {
         if stop.load(Ordering::Acquire) {
             return;
         }
+        session.next_start = pipeline.next_start();
         // A default device invalidation is expected on endpoint changes. Re-query it;
         // a specifically selected id is looked up again and is never replaced.
-        sleep_retry(stop);
+        session.retry(stop);
     }
 }
 
@@ -245,65 +258,29 @@ fn build_capture(
     let stream_config = config.config();
     let callback_signal = Arc::clone(&signal);
     let on_error = move |error: cpal::Error| {
-        let code = if error.kind() == cpal::ErrorKind::StreamInvalidated {
-            1
-        } else {
-            2
-        };
-        signal.store(code, Ordering::Release);
+        let action = callback_code(error.kind());
+        if action != 0 {
+            signal.store(action, Ordering::Release);
+        }
     };
-    macro_rules! build {
-        ($ty:ty) => {{
-            device.build_input_stream::<$ty, _, _>(
-                stream_config.clone(),
-                move |data, _| {
-                    for sample in data {
-                        if producer.push((*sample) as u64).is_err() {
-                            callback_signal.store(2, Ordering::Release);
-                            break;
-                        }
-                    }
-                },
-                on_error,
-                Some(Duration::from_secs(1)),
-            )
-        }};
-    }
-    macro_rules! build_float {
-        ($ty:ty) => {{
-            device.build_input_stream::<$ty, _, _>(
-                stream_config.clone(),
-                move |data, _| {
-                    for sample in data {
-                        if producer.push(sample.to_bits() as u64).is_err() {
-                            callback_signal.store(2, Ordering::Release);
-                            break;
-                        }
-                    }
-                },
-                on_error,
-                Some(Duration::from_secs(1)),
-            )
-        }};
-    }
-    match config.sample_format() {
-        cpal::SampleFormat::I8 => build!(i8),
-        cpal::SampleFormat::I16 => build!(i16),
-        cpal::SampleFormat::I24 => build!(i32),
-        cpal::SampleFormat::I32 => build!(i32),
-        cpal::SampleFormat::I64 => build!(i64),
-        cpal::SampleFormat::U8 => build!(u8),
-        cpal::SampleFormat::U16 => build!(u16),
-        cpal::SampleFormat::U24 => build!(u32),
-        cpal::SampleFormat::U32 => build!(u32),
-        cpal::SampleFormat::U64 => build!(u64),
-        cpal::SampleFormat::F32 => build_float!(f32),
-        cpal::SampleFormat::F64 => build_float!(f64),
-        cpal::SampleFormat::DsdU8 => build!(u8),
-        cpal::SampleFormat::DsdU16 => build!(u16),
-        cpal::SampleFormat::DsdU32 => build!(u32),
-        _ => Err(cpal::Error::new(cpal::ErrorKind::UnsupportedConfig)),
-    }
+    let format = config.sample_format();
+    let sample_size = format.sample_size();
+    device.build_input_stream_raw(
+        stream_config,
+        format,
+        move |data, _| {
+            for bytes in data.bytes().chunks_exact(sample_size) {
+                let mut raw = [0; 8];
+                raw[..sample_size].copy_from_slice(bytes);
+                if producer.push(u64::from_ne_bytes(raw)).is_err() {
+                    callback_signal.store(LOST, Ordering::Release);
+                    break;
+                }
+            }
+        },
+        on_error,
+        Some(Duration::from_secs(1)),
+    )
 }
 
 fn run_wav(path: PathBuf, fast: bool, tx: &SyncSender<Event>, stop: &AtomicBool) {
@@ -325,7 +302,7 @@ fn run_wav(path: PathBuf, fast: bool, tx: &SyncSender<Event>, stop: &AtomicBool)
         let _ = tx.send(Event::Fault(Fault::Lost));
         return;
     }
-    let mut pipeline = match Pipeline::new(spec.sample_rate as usize, spec.channels as usize) {
+    let mut pipeline = match Pipeline::new(spec.sample_rate as usize, spec.channels as usize, 0) {
         Ok(pipeline) => pipeline,
         Err(_) => {
             let _ = tx.send(Event::Fault(Fault::Lost));
@@ -401,9 +378,11 @@ fn pace(fast: bool, started: Instant, frames: u64, rate: u32) -> bool {
 struct Pipeline {
     resampler: Fft<f32>,
     input: Vec<Vec<f32>>,
+    chunk: usize,
     input_rate: usize,
     source_frames: u64,
     out_samples: Vec<f32>,
+    base_start: u64,
     block_start: u64,
     pending: Vec<f32>,
 }
@@ -411,21 +390,21 @@ impl Pipeline {
     fn new(
         input_rate: usize,
         _channels: usize,
+        start: u64,
     ) -> Result<Self, rubato::ResamplerConstructionError> {
+        let resampler =
+            Fft::<f32>::new(input_rate, SAMPLE_RATE as usize, 1024, 1, FixedSync::Input)?;
+        let chunk = resampler.input_frames_next();
         Ok(Self {
-            resampler: Fft::<f32>::new(
-                input_rate,
-                SAMPLE_RATE as usize,
-                1024,
-                1,
-                FixedSync::Input,
-            )?,
-            input: vec![vec![0.; 1024]],
+            resampler,
+            input: vec![vec![0.; chunk]],
+            chunk,
             input_rate,
             source_frames: 0,
             out_samples: Vec::with_capacity(2048),
-            block_start: 0,
-            pending: Vec::with_capacity(2048),
+            base_start: start,
+            block_start: start,
+            pending: Vec::with_capacity(chunk * 2),
         })
     }
     fn push_raw(
@@ -464,22 +443,23 @@ impl Pipeline {
     fn push_mono(&mut self, mono: &[f32], valid_frames: usize, tx: &SyncSender<Event>) {
         self.source_frames += valid_frames as u64;
         self.pending.extend_from_slice(mono);
-        while self.pending.len() >= 1024 {
-            self.input[0].copy_from_slice(&self.pending[..1024]);
-            self.pending.drain(..1024);
+        while self.pending.len() >= self.chunk {
+            self.input[0].copy_from_slice(&self.pending[..self.chunk]);
+            self.pending.drain(..self.chunk);
             let Ok(output) = self.resampler.process(
                 &rubato::audioadapter_buffers::direct::SequentialSliceOfVecs::new(
                     &self.input,
                     1,
-                    1024,
+                    self.chunk,
                 )
                 .unwrap(),
                 None,
             ) else {
                 return;
             };
-            let target = ((self.source_frames as u128 * SAMPLE_RATE as u128)
-                / self.input_rate as u128) as usize;
+            let target = self.base_start as usize
+                + ((self.source_frames as u128 * SAMPLE_RATE as u128) / self.input_rate as u128)
+                    as usize;
             let already = self.block_start as usize + self.out_samples.len();
             let count = target.saturating_sub(already).min(output.frames());
             for i in 0..count {
@@ -505,12 +485,20 @@ impl Pipeline {
         }
     }
     fn finish(&mut self, tx: &SyncSender<Event>) {
-        let target =
-            ((self.source_frames as u128 * SAMPLE_RATE as u128) / self.input_rate as u128) as usize;
+        let target = self.base_start as usize
+            + ((self.source_frames as u128 * SAMPLE_RATE as u128) / self.input_rate as u128)
+                as usize;
         let end = target.div_ceil(BLOCK_SIZE) * BLOCK_SIZE;
         self.out_samples
             .resize(end.saturating_sub(self.block_start as usize), 0.0);
         self.emit_blocks(tx);
+    }
+    fn next_start(&self) -> u64 {
+        let elapsed =
+            ((self.source_frames as u128 * SAMPLE_RATE as u128) / self.input_rate as u128) as u64;
+        let rounded = elapsed.div_ceil(BLOCK_SIZE as u64) * BLOCK_SIZE as u64;
+        self.block_start
+            .max(self.base_start.saturating_add(rounded))
     }
 }
 
@@ -549,38 +537,140 @@ fn fault_for_kind(kind: cpal::ErrorKind) -> Fault {
     }
 }
 
-fn resolve_id(
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CaptureAction {
+    Ignore,
+    Rebuild,
+    Fault(Fault),
+}
+
+fn callback_code(kind: cpal::ErrorKind) -> u8 {
+    match kind {
+        cpal::ErrorKind::StreamInvalidated => INVALIDATED,
+        cpal::ErrorKind::DeviceNotAvailable => LOST,
+        cpal::ErrorKind::DeviceBusy => BUSY,
+        cpal::ErrorKind::PermissionDenied => DENIED,
+        cpal::ErrorKind::Xrun
+        | cpal::ErrorKind::DeviceChanged
+        | cpal::ErrorKind::RealtimeDenied => 0,
+        _ => LOST,
+    }
+}
+
+fn callback_action(code: u8) -> CaptureAction {
+    match code {
+        INVALIDATED => CaptureAction::Rebuild,
+        LOST => CaptureAction::Fault(Fault::Lost),
+        BUSY => CaptureAction::Fault(Fault::Busy),
+        DENIED => CaptureAction::Fault(Fault::Denied),
+        _ => CaptureAction::Ignore,
+    }
+}
+
+struct CaptureSession {
+    next_start: u64,
+    last_fault: Option<Fault>,
+    recovering: bool,
+    retry_delay: Duration,
+}
+impl Default for CaptureSession {
+    fn default() -> Self {
+        Self::with_retry(RETRY)
+    }
+}
+impl CaptureSession {
+    fn with_retry(retry_delay: Duration) -> Self {
+        Self {
+            next_start: 0,
+            last_fault: None,
+            recovering: false,
+            retry_delay,
+        }
+    }
+    fn opened(&mut self, tx: &SyncSender<Event>) -> bool {
+        if tx.send(Event::Opened).is_err() {
+            return false;
+        }
+        self.recovering = self.last_fault.is_some_and(|fault| fault != Fault::None);
+        true
+    }
+    fn retry(&self, stop: &AtomicBool) {
+        sleep_retry(stop, self.retry_delay);
+    }
+    fn fault(&mut self, tx: &SyncSender<Event>, fault: Fault) -> bool {
+        if self.last_fault == Some(fault) {
+            return true;
+        }
+        if tx.send(Event::Fault(fault)).is_ok() {
+            self.last_fault = Some(fault);
+            true
+        } else {
+            false
+        }
+    }
+}
+
+fn choose_device<T>(
     requested: &str,
-    default: Option<&str>,
-    available: &[String],
-) -> Result<String, Fault> {
+    default: impl FnOnce() -> Option<T>,
+    specific: impl FnOnce(&str) -> Option<T>,
+) -> Option<T> {
     if requested == "default" {
-        return default.map(str::to_owned).ok_or(Fault::NoMic);
-    }
-    if available.iter().any(|id| id == requested) {
-        Ok(requested.to_owned())
+        default()
     } else {
-        Err(Fault::Lost)
+        specific(requested)
     }
 }
-fn publish_fault(tx: &SyncSender<Event>, previous: &mut Option<Fault>, fault: Fault) {
-    if *previous != Some(fault) {
-        let _ = tx.try_send(Event::Fault(fault));
-        *previous = Some(fault);
-    }
+fn default_changed(requested: &str, opened: Option<&str>, current: Option<&str>) -> bool {
+    requested == "default" && opened.is_some() && opened != current
 }
-fn sleep_retry(stop: &AtomicBool) {
+fn sleep_retry(stop: &AtomicBool, delay: Duration) {
+    if delay.is_zero() {
+        return;
+    }
     for _ in 0..20 {
         if stop.load(Ordering::Acquire) {
             return;
         }
-        thread::sleep(RETRY / 20);
+        thread::sleep(delay / 20);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::{Cell, RefCell};
+
+    struct FakeHost {
+        devices: RefCell<Vec<&'static str>>,
+        default: Cell<Option<&'static str>>,
+        next_fault: Cell<Option<Fault>>,
+    }
+    impl FakeHost {
+        fn open(&self, requested: &str) -> Result<&'static str, Fault> {
+            let device = choose_device(
+                requested,
+                || self.default.get(),
+                |id| {
+                    self.devices
+                        .borrow()
+                        .iter()
+                        .copied()
+                        .find(|candidate| *candidate == id)
+                },
+            )
+            .ok_or(if requested == "default" {
+                Fault::NoMic
+            } else {
+                Fault::Lost
+            })?;
+            if let Some(fault) = self.next_fault.take() {
+                Err(fault)
+            } else {
+                Ok(device)
+            }
+        }
+    }
 
     #[test]
     fn normalize_pcm_samples() {
@@ -589,37 +679,105 @@ mod tests {
     }
 
     #[test]
-    fn fake_device_retries_faults_recovers_and_tracks_default_only_when_requested() {
-        let first = "wasapi:mic-a".to_owned();
-        let second = "wasapi:mic-b".to_owned();
-        assert_eq!(
-            resolve_id("selected", None, std::slice::from_ref(&first)),
-            Err(Fault::Lost)
-        );
-        assert_eq!(fault_for_kind(cpal::ErrorKind::DeviceBusy), Fault::Busy);
-        assert_eq!(
-            fault_for_kind(cpal::ErrorKind::DeviceNotAvailable),
-            Fault::Lost
-        );
-        assert_eq!(
-            resolve_id(&first, None, std::slice::from_ref(&first)),
-            Ok(first.clone())
-        );
+    fn fake_host_drives_loss_busy_recovery_default_change_and_pinned_choice() {
+        let host = FakeHost {
+            devices: RefCell::new(vec!["mic-a", "mic-b"]),
+            default: Cell::new(Some("mic-a")),
+            next_fault: Cell::new(None),
+        };
+        let (tx, rx) = mpsc::sync_channel(16);
+        let mut session = CaptureSession::with_retry(Duration::ZERO);
 
-        let mut default = Some(first.as_str());
+        *host.devices.borrow_mut() = vec!["mic-b"];
+        assert_eq!(host.open("mic-a"), Err(Fault::Lost));
+        assert!(session.fault(&tx, Fault::Lost));
+        assert!(matches!(rx.recv().unwrap(), Event::Fault(Fault::Lost)));
+        *host.devices.borrow_mut() = vec!["mic-a", "mic-b"];
+        assert_eq!(host.open("mic-a"), Ok("mic-a"));
+        assert!(session.opened(&tx));
+        assert!(matches!(rx.recv().unwrap(), Event::Opened));
+        assert!(session.recovering);
+        assert!(session.fault(&tx, Fault::None));
+        assert!(matches!(rx.recv().unwrap(), Event::Fault(Fault::None)));
+
+        host.next_fault.set(Some(Fault::Busy));
+        assert_eq!(host.open("mic-a"), Err(Fault::Busy));
+        assert!(session.fault(&tx, Fault::Busy));
+        assert!(matches!(rx.recv().unwrap(), Event::Fault(Fault::Busy)));
+        assert!(session.opened(&tx));
+        assert!(matches!(rx.recv().unwrap(), Event::Opened));
+        assert!(session.fault(&tx, Fault::None));
+        assert!(matches!(rx.recv().unwrap(), Event::Fault(Fault::None)));
+
+        assert_eq!(host.open("default"), Ok("mic-a"));
+        let opened = host.open("default").unwrap();
+        host.default.set(Some("mic-b"));
+        assert_eq!(opened, "mic-a");
+        assert!(default_changed("default", Some(opened), host.default.get()));
+        assert!(!default_changed("mic-a", Some("mic-a"), host.default.get()));
+        assert_eq!(host.open("mic-a"), Ok("mic-a"));
+        *host.devices.borrow_mut() = vec!["mic-b"];
+        assert_eq!(host.open("mic-a"), Err(Fault::Lost)); // Never switch to mic-b.
+
+        for kind in [
+            cpal::ErrorKind::Xrun,
+            cpal::ErrorKind::DeviceChanged,
+            cpal::ErrorKind::RealtimeDenied,
+        ] {
+            assert_eq!(callback_action(callback_code(kind)), CaptureAction::Ignore);
+        }
         assert_eq!(
-            resolve_id("default", default, &[first.clone(), second.clone()]),
-            Ok(first.clone())
-        );
-        default = Some(second.as_str());
-        assert_eq!(
-            resolve_id("default", default, &[first.clone(), second.clone()]),
-            Ok(second.clone())
+            callback_action(callback_code(cpal::ErrorKind::DeviceBusy)),
+            CaptureAction::Fault(Fault::Busy)
         );
         assert_eq!(
-            resolve_id(&first, default, std::slice::from_ref(&first)),
-            Ok(first.clone())
+            callback_action(callback_code(cpal::ErrorKind::PermissionDenied)),
+            CaptureAction::Fault(Fault::Denied)
         );
-        assert_eq!(resolve_id(&first, default, &[]), Err(Fault::Lost));
+        assert_eq!(
+            callback_action(callback_code(cpal::ErrorKind::StreamInvalidated)),
+            CaptureAction::Rebuild
+        );
+        assert!(session.fault(&tx, Fault::Silent));
+        assert!(matches!(rx.recv().unwrap(), Event::Fault(Fault::Silent)));
+        assert!(session.fault(&tx, Fault::None));
+        assert!(matches!(rx.recv().unwrap(), Event::Fault(Fault::None)));
+        session.retry(&AtomicBool::new(false));
+    }
+
+    #[test]
+    fn fault_waits_for_queue_capacity_before_recording_it_as_sent() {
+        let (tx, rx) = mpsc::sync_channel(1);
+        let mut session = CaptureSession::with_retry(Duration::ZERO);
+        tx.send(Event::Opened).unwrap();
+        let reader = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(10));
+            assert!(matches!(rx.recv().unwrap(), Event::Opened));
+            assert!(matches!(rx.recv().unwrap(), Event::Fault(Fault::Lost)));
+        });
+        assert!(session.fault(&tx, Fault::Lost));
+        reader.join().unwrap();
+        assert_eq!(session.last_fault, Some(Fault::Lost));
+    }
+
+    #[test]
+    fn block_clock_increases_across_reopened_pipelines() {
+        let (tx, rx) = mpsc::sync_channel(64);
+        let mut first = Pipeline::new(16_000, 1, 0).unwrap();
+        let input = vec![0.1; first.chunk * 5];
+        first.push_f32(&input, 1, input.len(), &tx);
+        let events = rx.try_iter().collect::<Vec<_>>();
+        assert!(!events.is_empty());
+        let last_start = match events.last().unwrap() {
+            Event::Block(block) => block.start,
+            _ => panic!(),
+        };
+        let second_start = first.next_start();
+        assert!(second_start > last_start);
+        let mut second = Pipeline::new(16_000, 1, second_start).unwrap();
+        let input = vec![0.1; second.chunk * 5];
+        second.push_f32(&input, 1, input.len(), &tx);
+        let first_after_reopen = rx.try_recv().unwrap();
+        assert!(matches!(first_after_reopen, Event::Block(block) if block.start > last_start));
     }
 }

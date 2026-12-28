@@ -67,7 +67,7 @@ fn capture(path: std::path::PathBuf) -> Vec<f32> {
 
 #[test]
 fn wav_formats_rates_and_channels_resample_to_mono_16khz() {
-    for rate in [44_100, 48_000] {
+    for rate in [16_000, 44_100, 48_000, 96_000] {
         for channels in [1, 2] {
             for (bits, float) in [(16, false), (24, false), (32, true)] {
                 let samples = capture(wav(bits, float, rate, channels));
