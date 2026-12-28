@@ -8,11 +8,19 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::Path;
 
+fn default_mic() -> String {
+    "default".into()
+}
+
 pub const FILE_NAME: &str = "settings.json";
 const BAD_FILE_NAME: &str = "settings.bad.json";
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Settings {
+    #[serde(default = "default_mic")]
+    pub mic: String,
+    #[serde(default)]
+    pub profile: Option<crate::voice::Profile>,
     pub token: String,
     pub config: Config,
     pub presets: BTreeMap<String, Config>,
@@ -21,6 +29,8 @@ pub struct Settings {
 impl Settings {
     pub fn fresh() -> Settings {
         Settings {
+            mic: default_mic(),
+            profile: None,
             token: new_token(),
             config: Config::default(),
             presets: BTreeMap::new(),
@@ -30,6 +40,10 @@ impl Settings {
     fn check(&self) -> Result<(), String> {
         if !valid_token(&self.token) {
             return Err("token is not 48 hex characters".into());
+        }
+        if !crate::voice::valid_mic(&self.mic) || self.profile.as_ref().is_some_and(|p| !p.valid())
+        {
+            return Err("invalid voice settings".into());
         }
         self.config.validate()?;
         for (name, preset) in &self.presets {
@@ -79,7 +93,9 @@ pub fn open(dir: &Path) -> Result<Settings, String> {
 }
 
 fn parse(text: &str) -> Result<Settings, String> {
-    let settings: Settings = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    // Serde errors can quote an invalid private value from the settings file.
+    let settings: Settings =
+        serde_json::from_str(text).map_err(|_| "invalid settings format".to_string())?;
     settings.check()?;
     Ok(settings)
 }
@@ -113,6 +129,44 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn old_settings_upgrade_preserves_token_config_and_presets() {
+        let dir = temp_dir("upgrade");
+        let old = include_str!("../tests/fixtures/settings-v1.json");
+        fs::write(dir.join(FILE_NAME), old).unwrap();
+        let loaded = open(&dir).unwrap();
+        let previous: serde_json::Value = serde_json::from_str(old).unwrap();
+        assert_eq!(loaded.token, previous["token"].as_str().unwrap());
+        let config = serde_json::to_value(&loaded.config).unwrap();
+        for (key, value) in previous["config"].as_object().unwrap() {
+            assert_eq!(&config[key], value);
+        }
+        let presets = serde_json::to_value(&loaded.presets).unwrap();
+        for (key, value) in previous["presets"]["night"].as_object().unwrap() {
+            assert_eq!(&presets["night"][key], value);
+        }
+        assert_eq!(loaded.config.voice_hold, 4.0);
+        assert_eq!(loaded.presets["night"].voice_mouth, 1.0);
+        assert_eq!(loaded.mic, "default");
+        assert!(loaded.profile.is_none());
+        loaded.save(&dir.join(FILE_NAME)).unwrap();
+        let back = open(&dir).unwrap();
+        assert_eq!(back.token, loaded.token);
+        assert_eq!(back.config, loaded.config);
+        assert_eq!(back.presets, loaded.presets);
+        assert!(!dir.join(BAD_FILE_NAME).exists());
+    }
+
+    #[test]
+    fn malformed_private_settings_do_not_enter_diagnostics() {
+        let mut s = serde_json::to_value(Settings::fresh()).unwrap();
+        s["profile"] = serde_json::json!("invented private text");
+        assert_eq!(
+            parse(&s.to_string()).unwrap_err(),
+            "invalid settings format"
+        );
     }
 
     #[test]

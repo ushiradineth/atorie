@@ -1,29 +1,20 @@
-//! Keyboard and mouse tracking. Runs `mope-input` while a switch is on and forwards only lines
-//! that pass the checks below. This module contains no input code: it only reads the child's stdout.
-//! Rules: `.agents/plans/mope-v1.md` (unit 4). Tracking is never restored after a restart.
-
+//! Independent input and voice lifecycles on the shared child transport.
 use crate::app::{Audience, Event};
+use crate::child::{Runner, lock};
 use crate::protocol::{Tracking, state_json};
+use crate::voice::VoiceState;
 use serde::Deserialize;
 use serde_json::json;
-use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;
 
 const MAX_LINE: usize = 256;
 const MAX_BLOCK_ID: u8 = 10;
 const MAX_MOVE: i32 = 10_000;
-const STOP_GRACE: Duration = Duration::from_millis(500);
-const KILL_WAIT: Duration = Duration::from_secs(2);
-
 /// The child's lines. Anything else is dropped.
 #[derive(Deserialize)]
-#[serde(tag = "t", rename_all = "lowercase")]
+#[serde(tag = "t", rename_all = "lowercase", deny_unknown_fields)]
 enum ChildLine {
     Block { id: u8, down: bool },
     Move { dx: i32, dy: i32 },
@@ -57,7 +48,9 @@ pub fn checked(line: &str) -> Option<Forward> {
         ChildLine::Block { id, down } if id <= MAX_BLOCK_ID => {
             overlay(json!({"t": "block", "id": id, "down": down}))
         }
-        ChildLine::Move { dx, dy } if dx.abs() <= MAX_MOVE && dy.abs() <= MAX_MOVE => {
+        ChildLine::Move { dx, dy }
+            if dx.unsigned_abs() <= MAX_MOVE as u32 && dy.unsigned_abs() <= MAX_MOVE as u32 =>
+        {
             overlay(json!({"t": "move", "dx": dx, "dy": dy}))
         }
         ChildLine::Click { down } => overlay(json!({"t": "click", "down": down})),
@@ -71,147 +64,83 @@ pub fn checked(line: &str) -> Option<Forward> {
     }
 }
 
-struct Running {
-    generation: u64,
-    stdin: Option<ChildStdin>,
-    child: Arc<Mutex<Child>>,
-    exited: Arc<AtomicBool>,
-}
-
-/// Shared by the app and the reader threads.
 pub struct Live {
     pub tracking: Mutex<Tracking>,
+    pub voice: Mutex<VoiceState>,
     pub events: broadcast::Sender<Event>,
     program: PathBuf,
-    running: Mutex<Option<Running>>,
-    next_gen: AtomicU64,
-}
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
+    runner: Mutex<Runner>,
 }
 
 impl Live {
     pub fn new(program: PathBuf, events: broadcast::Sender<Event>) -> Live {
         Live {
             tracking: Mutex::new(Tracking::default()),
+            voice: Mutex::new(VoiceState::default()),
             events,
             program,
-            running: Mutex::new(None),
-            next_gen: AtomicU64::new(0),
+            runner: Mutex::new(Runner::default()),
         }
     }
 
-    /// Sets both switches. Any running child is stopped first. Both off means the child is not running.
+    pub fn emit(&self, audience: Audience, value: serde_json::Value) {
+        let _ = self.events.send(Event {
+            audience,
+            text: value.to_string().into(),
+        });
+    }
+
+    pub fn state(&self) -> String {
+        state_json(*lock(&self.tracking), lock(&self.voice).on)
+    }
+
+    pub fn publish_state(&self) {
+        let _ = self.events.send(Event {
+            audience: Audience::Everyone,
+            text: self.state().into(),
+        });
+    }
+
     pub fn set_switches(self: &Arc<Self>, kb: bool, mouse: bool) -> Result<(), String> {
-        self.stop();
+        let mut runner = lock(&self.runner);
+        runner.stop();
         if !kb && !mouse {
             return Ok(());
         }
         let mut args = Vec::new();
         if kb {
-            args.push("--kb");
+            args.push("--kb".into());
         }
         if mouse {
-            args.push("--mouse");
+            args.push("--mouse".into());
         }
-        let mut child = match Command::new(&self.program)
-            .args(&args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-        {
-            Ok(child) => child,
-            Err(e) => return Err(format!("tracking could not start: {e}")),
-        };
-        let stdin = child.stdin.take();
-        let stdout = child.stdout.take().expect("stdout is piped");
-        let generation = self.next_gen.fetch_add(1, Ordering::SeqCst) + 1;
-        let child = Arc::new(Mutex::new(child));
-        let exited = Arc::new(AtomicBool::new(false));
-        *lock(&self.running) = Some(Running {
-            generation,
-            stdin,
-            child: child.clone(),
-            exited: exited.clone(),
-        });
-        self.publish_tracking(Tracking { kb, mouse });
-
         let live = self.clone();
-        thread::spawn(move || read_loop(live, generation, stdout, child, exited));
-        Ok(())
+        let ended = self.clone();
+        runner
+            .start(
+                &self.program,
+                &args,
+                MAX_LINE,
+                || {
+                    *lock(&self.tracking) = Tracking { kb, mouse };
+                    self.publish_state();
+                },
+                move |line| {
+                    if let Some(forward) = checked(line) {
+                        let _ = live.events.send(Event {
+                            audience: forward.audience,
+                            text: forward.json.into(),
+                        });
+                    }
+                },
+                move || {
+                    *lock(&ended.tracking) = Tracking::default();
+                    ended.publish_state();
+                    ended.emit(Audience::OverlayOnly, json!({"t":"release"}));
+                },
+            )
+            .map_err(|_| "tracking could not start".into())
     }
-
-    /// Asks the child to exit (closing its stdin), gives it 500 ms, then kills it. Returns once it has exited.
-    fn stop(&self) {
-        let Some(mut running) = lock(&self.running).take() else {
-            return;
-        };
-        drop(running.stdin.take());
-        let deadline = Instant::now() + STOP_GRACE;
-        while !running.exited.load(Ordering::SeqCst) && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(20));
-        }
-        if !running.exited.load(Ordering::SeqCst) {
-            let _ = lock(&running.child).kill();
-        }
-        let kill_deadline = Instant::now() + KILL_WAIT;
-        while !running.exited.load(Ordering::SeqCst) && Instant::now() < kill_deadline {
-            thread::sleep(Duration::from_millis(10));
-        }
-    }
-
-    fn forward(&self, generation: u64, forward: Forward) {
-        let running = lock(&self.running);
-        if running.as_ref().is_some_and(|r| r.generation == generation) {
-            let _ = self.events.send(Event {
-                audience: forward.audience,
-                text: forward.json.into(),
-            });
-        }
-    }
-
-    /// The child has exited, for any reason: let go of everything, switch tracking off, and do not restart.
-    fn finish(&self, generation: u64) {
-        {
-            let mut running = lock(&self.running);
-            if running.as_ref().is_some_and(|r| r.generation == generation) {
-                *running = None;
-            }
-        }
-        self.publish_tracking(Tracking::default());
-        let _ = self.events.send(Event {
-            audience: Audience::OverlayOnly,
-            text: json!({"t": "release"}).to_string().into(),
-        });
-    }
-
-    fn publish_tracking(&self, state: Tracking) {
-        *lock(&self.tracking) = state;
-        let _ = self.events.send(Event {
-            audience: Audience::Everyone,
-            text: state_json(state).into(),
-        });
-    }
-}
-
-fn read_loop(
-    live: Arc<Live>,
-    generation: u64,
-    stdout: ChildStdout,
-    child: Arc<Mutex<Child>>,
-    exited: Arc<AtomicBool>,
-) {
-    for line in BufReader::new(stdout).lines() {
-        let Ok(line) = line else { break };
-        if let Some(forward) = checked(&line) {
-            live.forward(generation, forward);
-        }
-    }
-    let _ = lock(&child).wait();
-    live.finish(generation);
-    exited.store(true, Ordering::SeqCst);
 }
 
 #[cfg(all(test, unix))]
@@ -221,6 +150,8 @@ mod tests {
     use crate::settings::Settings;
     use serde_json::json;
     use std::os::unix::fs::PermissionsExt;
+    use std::thread;
+    use std::time::{Duration, Instant};
 
     /// Writes a fake mope-input: `body` runs after it has been started.
     fn fake_program(name: &str, body: &str) -> PathBuf {

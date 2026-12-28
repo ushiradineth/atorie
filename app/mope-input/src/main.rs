@@ -1,7 +1,7 @@
 //! mope-input: listens to the keyboard and/or mouse and writes one JSON line per event to stdout.
 //!   mope-input.exe --kb | --mouse | --kb --mouse
 //! Exits when stdin closes, so it cannot outlive mope.exe. Ctrl+Alt+F9 stops it.
-//! See `.agents/plans/mope-v1.md` (unit 4).
+//! See `docs/plans/mope-v1.md` (unit 4).
 
 use std::process::ExitCode;
 

@@ -1,7 +1,9 @@
-//! The character's settings. Shape and ranges: `.agents/plans/mope-v1.md` ("Config").
+//! The character's settings. Shape and ranges: `docs/plans/mope-v1.md` ("Config").
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+pub const VOICE_ALLOW: [&str; 6] = ["happy", "hype", "angry", "sad", "surprised", "laugh"];
 
 /// Props the overlay can show or hide, as used by `show` in the config.
 pub const SHOW_KEYS: [&str; 6] = ["cat", "coffee", "lamp", "table", "mouse", "kb"];
@@ -24,6 +26,10 @@ pub enum Wear {
 #[serde(rename_all = "lowercase")]
 pub enum Mood {
     Auto,
+    Neutral,
+    Happy,
+    Angry,
+    Surprised,
     Sad,
     Hype,
     Sleep,
@@ -46,8 +52,14 @@ pub enum Ambient {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct Config {
+    pub voice_mouth: f64,
+    pub voice_gate: f64,
+    pub voice_mood: u8,
+    pub voice_sense: f64,
+    pub voice_hold: f64,
+    pub voice_allow: BTreeMap<String, u8>,
     pub wear: Wear,
     pub mood: Mood,
     pub scene: Scene,
@@ -63,6 +75,12 @@ pub struct Config {
 #[derive(Deserialize, Debug)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Patch {
+    pub voice_mouth: Option<f64>,
+    pub voice_gate: Option<f64>,
+    pub voice_mood: Option<u8>,
+    pub voice_sense: Option<f64>,
+    pub voice_hold: Option<f64>,
+    pub voice_allow: Option<BTreeMap<String, u8>>,
     pub wear: Option<Wear>,
     pub mood: Option<Mood>,
     pub scene: Option<Scene>,
@@ -78,6 +96,12 @@ pub struct Patch {
 impl Default for Config {
     fn default() -> Self {
         Config {
+            voice_mouth: 1.0,
+            voice_gate: -50.0,
+            voice_mood: 1,
+            voice_sense: 1.0,
+            voice_hold: 4.0,
+            voice_allow: VOICE_ALLOW.into_iter().map(|k| (k.into(), 1)).collect(),
             wear: Wear::Shu,
             mood: Mood::Auto,
             scene: Scene::Over,
@@ -105,6 +129,24 @@ impl Config {
     /// Applies a patch to a copy of this config. Nothing changes unless the whole result is valid.
     pub fn with_patch(&self, patch: Patch) -> Result<Config, String> {
         let mut next = self.clone();
+        if let Some(v) = patch.voice_mouth {
+            next.voice_mouth = v;
+        }
+        if let Some(v) = patch.voice_gate {
+            next.voice_gate = v;
+        }
+        if let Some(v) = patch.voice_mood {
+            next.voice_mood = v;
+        }
+        if let Some(v) = patch.voice_sense {
+            next.voice_sense = v;
+        }
+        if let Some(v) = patch.voice_hold {
+            next.voice_hold = v;
+        }
+        if let Some(v) = patch.voice_allow {
+            next.voice_allow.extend(v);
+        }
         if let Some(v) = patch.wear {
             next.wear = v;
         }
@@ -146,6 +188,19 @@ impl Config {
     }
 
     pub fn validate(&self) -> Result<(), String> {
+        if !(0.3..=2.0).contains(&self.voice_mouth)
+            || !(-70.0..=-20.0).contains(&self.voice_gate)
+            || self.voice_mood > 1
+            || !(0.5..=2.0).contains(&self.voice_sense)
+            || !(1.0..=20.0).contains(&self.voice_hold)
+            || self.voice_allow.len() != 6
+            || self
+                .voice_allow
+                .iter()
+                .any(|(k, v)| !VOICE_ALLOW.contains(&k.as_str()) || *v > 1)
+        {
+            return Err("invalid voice settings".into());
+        }
         if !(-25.0..=25.0).contains(&self.slant) {
             return Err("slant must be between -25 and 25".into());
         }
@@ -241,7 +296,7 @@ mod tests {
             r##"{"colors":{"skin":"#12345"}}"##,
             r##"{"colors":{"bad key":"#123456"}}"##,
             r##"{"colors":{"":"#123456"}}"##,
-            r##"{"mood":"angry"}"##,
+            r##"{"mood":"unknown"}"##,
             r##"{"wear":"crown"}"##,
             r##"{"sleepAfter":-1}"##,
             r##"{"unknown":1}"##,
@@ -253,6 +308,46 @@ mod tests {
                     .is_err(),
                 "should be refused: {bad}"
             );
+        }
+    }
+
+    #[test]
+    fn voice_ranges_moods_and_allow_merge() {
+        let base = Config::default();
+        for bad in [
+            r#"{"voiceMouth":0.29}"#,
+            r#"{"voiceMouth":2.01}"#,
+            r#"{"voiceGate":-70.01}"#,
+            r#"{"voiceGate":-19.99}"#,
+            r#"{"voiceMood":2}"#,
+            r#"{"voiceSense":0.49}"#,
+            r#"{"voiceSense":2.01}"#,
+            r#"{"voiceHold":0.99}"#,
+            r#"{"voiceHold":20.01}"#,
+            r#"{"voiceAllow":{"angry":2}}"#,
+            r#"{"voiceAllow":{"unknown":0}}"#,
+        ] {
+            assert!(base.with_patch(patch(bad)).is_err(), "{bad}");
+        }
+        let c=base.with_patch(patch(r#"{"voiceMouth":0.3,"voiceGate":-70,"voiceMood":0,"voiceSense":0.5,"voiceHold":1,"voiceAllow":{"angry":0}}"#)).unwrap();
+        assert_eq!(c.voice_allow["happy"], 1);
+        assert_eq!(c.voice_allow["angry"], 0);
+        base.with_patch(patch(
+            r#"{"voiceMouth":2,"voiceGate":-20,"voiceSense":2,"voiceHold":20}"#,
+        ))
+        .unwrap();
+        for mood in [
+            "auto",
+            "neutral",
+            "happy",
+            "hype",
+            "angry",
+            "sad",
+            "surprised",
+            "sleep",
+        ] {
+            base.with_patch(patch(&format!(r#"{{"mood":"{mood}"}}"#)))
+                .unwrap();
         }
     }
 
