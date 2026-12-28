@@ -7,7 +7,7 @@ use rubato::{
 };
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -28,6 +28,8 @@ const SIGNAL_XRUN: u8 = 5;
 const SIGNAL_CHANGED: u8 = 6;
 const SIGNAL_REALTIME_DENIED: u8 = 7;
 
+/// One contiguous 16 ms block, mono f32 at 16 kHz, nominal sample range -1..1.
+/// `start` is the first sample's offset from source start, monotonic across reconnects. It also reveals dropped blocks.
 #[derive(Clone, Debug)]
 pub struct Block {
     pub start: u64,
@@ -43,6 +45,9 @@ pub struct Options {
     pub source: Source,
     pub fast: bool,
 }
+/// Opened is emitted on every successful (re)open, before any blocks; Fault(None)
+/// clears a recovered fault. EOF ends WAV input. Faults contain no device or file text.
+// Keep fixed blocks inline; boxing would allocate once per block in the producer.
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug)]
 pub enum Event {
@@ -52,6 +57,9 @@ pub enum Event {
     End,
 }
 
+/// The engine only polls events. Implementations do capture/reconnect/real-time WAV pacing
+/// on a producer thread. Drop must signal stop without joining a blocked OS callback.
+/// `--fast` skips WAV pacing, without changing sample offsets or output.
 pub struct Stream {
     pub events: Receiver<Event>,
     stop: Arc<AtomicBool>,
@@ -90,7 +98,11 @@ enum DeviceEvent {
 }
 enum CaptureRead {
     Idle,
-    Bytes(Vec<u8>),
+    /// Bytes from the ring, then `dropped` whole frames that the callback could not store.
+    Bytes {
+        bytes: Vec<u8>,
+        dropped: u64,
+    },
     Event(DeviceEvent),
 }
 trait MicBackend {
@@ -109,6 +121,7 @@ struct CpalCapture {
     _stream: cpal::Stream,
     consumer: rtrb::Consumer<u8>,
     signal: Arc<AtomicU8>,
+    dropped: Arc<AtomicU64>,
 }
 impl CpalBackend {
     fn new() -> Self {
@@ -147,14 +160,22 @@ impl MicBackend for CpalBackend {
         };
         let (producer, consumer) = rtrb::RingBuffer::<u8>::new(RING_BYTES);
         let signal = Arc::new(AtomicU8::new(0));
-        let stream =
-            build_capture(&device, config, producer, Arc::clone(&signal)).map_err(map_fault)?;
+        let dropped = Arc::new(AtomicU64::new(0));
+        let stream = build_capture(
+            &device,
+            config,
+            producer,
+            Arc::clone(&signal),
+            Arc::clone(&dropped),
+        )
+        .map_err(map_fault)?;
         stream.play().map_err(map_fault)?;
         Ok(Opened {
             handle: CpalCapture {
                 _stream: stream,
                 consumer,
                 signal,
+                dropped,
             },
             spec,
         })
@@ -184,10 +205,13 @@ impl MicBackend for CpalBackend {
         while let Ok(byte) = handle.consumer.pop() {
             bytes.push(byte);
         }
-        if bytes.is_empty() {
+        // Read after the pops. Frames counted here were dropped while the ring was full, so
+        // the gap belongs after these bytes.
+        let dropped = handle.dropped.swap(0, Ordering::AcqRel);
+        if bytes.is_empty() && dropped == 0 {
             CaptureRead::Idle
         } else {
-            CaptureRead::Bytes(bytes)
+            CaptureRead::Bytes { bytes, dropped }
         }
     }
 
@@ -206,6 +230,7 @@ impl MicBackend for CpalBackend {
     }
 }
 
+/// List at most 32 input devices without opening a stream. Identifiers must be stable.
 pub fn list_mics() -> Result<Vec<Mic>, Fault> {
     list_mics_from_host(&cpal::default_host())
 }
@@ -255,6 +280,7 @@ fn list_mics_from_host(host: &cpal::Host) -> Result<Vec<Mic>, Fault> {
     Ok(mics)
 }
 
+/// Start a source and return immediately.
 pub fn open(options: Options) -> Stream {
     let (tx, events) = mpsc::sync_channel(16);
     let stop = Arc::new(AtomicBool::new(false));
@@ -343,7 +369,7 @@ fn run_mic<B: MicBackend>(
                     DeviceEvent::Busy => break Session::Failed(Fault::Busy),
                     DeviceEvent::Denied => break Session::Failed(Fault::Denied),
                 },
-                CaptureRead::Bytes(bytes) => {
+                CaptureRead::Bytes { bytes, dropped } => {
                     let decoded = frames.push(
                         &bytes,
                         opened.spec.sample_size,
@@ -360,6 +386,9 @@ fn run_mic<B: MicBackend>(
                         }
                     }
                     pipeline.push_mono(&decoded.mono, decoded.mono.len(), tx);
+                    if dropped > 0 && pipeline.skip(dropped).is_err() {
+                        break Session::Failed(Fault::Lost);
+                    }
                 }
             }
             if !is_silent && backend.now().saturating_sub(silent_since) >= SILENT_AFTER {
@@ -405,11 +434,11 @@ fn build_capture(
     config: cpal::SupportedStreamConfig,
     mut producer: rtrb::Producer<u8>,
     signal: Arc<AtomicU8>,
+    dropped: Arc<AtomicU64>,
 ) -> Result<cpal::Stream, cpal::Error> {
     let format = config.sample_format();
     let frame_bytes = config.channels() as usize * format.sample_size();
     let stream_config = config.config();
-    let callback_signal = Arc::clone(&signal);
     let on_error = move |error: cpal::Error| {
         let action = error_signal(&error);
         if action != 0 {
@@ -420,10 +449,7 @@ fn build_capture(
         stream_config,
         format,
         move |data, _| {
-            let code = push_whole_frames(&mut producer, data.bytes(), frame_bytes);
-            if code != 0 {
-                callback_signal.store(code, Ordering::Release);
-            }
+            capture_callback(&mut producer, data.bytes(), frame_bytes, &dropped);
         },
         on_error,
         Some(Duration::from_secs(1)),
@@ -431,17 +457,29 @@ fn build_capture(
 }
 
 /// Runs inside the audio callback: no allocation, locks or printing. It copies only whole
-/// frames. If the ring has no room for the whole buffer, the buffer is dropped entirely,
-/// so the bytes the reader sees always stay frame-aligned.
-fn push_whole_frames(producer: &mut rtrb::Producer<u8>, bytes: &[u8], frame_bytes: usize) -> u8 {
-    let whole = bytes.len() / frame_bytes * frame_bytes;
+/// frames. If the ring has no room for the whole buffer, the buffer is dropped entirely, so the
+/// bytes the reader sees stay frame-aligned, and the dropped frame count goes into `dropped`.
+fn capture_callback(
+    producer: &mut rtrb::Producer<u8>,
+    data: &[u8],
+    frame_bytes: usize,
+    dropped: &AtomicU64,
+) {
+    let whole = data.len() / frame_bytes * frame_bytes;
     if producer.slots() < whole {
-        return SIGNAL_XRUN;
+        dropped.fetch_add((whole / frame_bytes) as u64, Ordering::Relaxed);
+        return;
     }
-    for byte in &bytes[..whole] {
+    for byte in &data[..whole] {
         let _ = producer.push(*byte);
     }
-    0
+}
+
+/// How a WAV source ended.
+enum WavEnd {
+    Finished,
+    Stopped,
+    Unreadable,
 }
 
 fn run_wav(path: PathBuf, fast: bool, tx: &SyncSender<Event>, stop: &AtomicBool) {
@@ -474,66 +512,94 @@ fn run_wav(path: PathBuf, fast: bool, tx: &SyncSender<Event>, stop: &AtomicBool)
         return;
     }
     let channels = spec.channels as usize;
-    let mut mono = Vec::with_capacity(2048);
-    let started = Instant::now();
-    let mut frame = 0u64;
-    if spec.sample_format == hound::SampleFormat::Float {
-        for sample in reader.into_samples::<f32>() {
-            if stop.load(Ordering::Acquire) {
-                return;
-            }
-            let Ok(sample) = sample else {
-                let _ = tx.send(Event::Fault(Fault::Lost));
-                return;
-            };
-            mono.push(sample);
-            if mono.len() == channels * 1024 {
-                frame += 1024;
-                pipeline.push_f32(&mono, channels, 1024, tx);
-                mono.clear();
-                if !pace(fast, started, frame, spec.sample_rate) {
-                    return;
-                }
-            }
-        }
+    let rate = spec.sample_rate;
+    let end = if spec.sample_format == hound::SampleFormat::Float {
+        let samples = reader
+            .into_samples::<f32>()
+            .map(|sample| sample.map_err(|_| ()));
+        play_wav(samples, channels, rate, fast, &mut pipeline, tx, stop)
     } else {
-        for sample in reader.into_samples::<i32>() {
-            if stop.load(Ordering::Acquire) {
-                return;
-            }
-            let Ok(sample) = sample else {
-                let _ = tx.send(Event::Fault(Fault::Lost));
-                return;
-            };
-            mono.push(sample as f32 / 2f32.powi(spec.bits_per_sample as i32 - 1));
-            if mono.len() == channels * 1024 {
-                frame += 1024;
-                pipeline.push_f32(&mono, channels, 1024, tx);
-                mono.clear();
-                if !pace(fast, started, frame, spec.sample_rate) {
-                    return;
-                }
-            }
+        let scale = 2f32.powi(spec.bits_per_sample as i32 - 1);
+        let samples = reader
+            .into_samples::<i32>()
+            .map(|sample| sample.map(|value| value as f32 / scale).map_err(|_| ()));
+        play_wav(samples, channels, rate, fast, &mut pipeline, tx, stop)
+    };
+    match end {
+        WavEnd::Stopped => {}
+        WavEnd::Unreadable => {
+            let _ = tx.send(Event::Fault(Fault::Lost));
+        }
+        WavEnd::Finished => {
+            pipeline.finish(tx);
+            let _ = tx.send(Event::End);
         }
     }
-    // Pad the tail with silence to a complete resampler input chunk, then trim by duration.
-    let real_frames = mono.len() / channels;
-    if real_frames > 0 {
-        let want = channels * 1024;
-        mono.resize(want, 0.0);
-        pipeline.push_f32(&mono, channels, real_frames, tx);
-    }
-    pipeline.finish(tx);
-    let _ = tx.send(Event::End);
 }
 
-fn pace(fast: bool, started: Instant, frames: u64, rate: u32) -> bool {
+/// Feeds decoded samples in 10 ms steps. Each step is released when it would have been
+/// recorded, so blocks arrive as a mic's do. With `fast`, steps go at once; offsets are the same.
+fn play_wav(
+    samples: impl Iterator<Item = Result<f32, ()>>,
+    channels: usize,
+    rate: u32,
+    fast: bool,
+    pipeline: &mut Pipeline,
+    tx: &SyncSender<Event>,
+    stop: &AtomicBool,
+) -> WavEnd {
+    let step_frames = (rate as usize / 100).max(1);
+    let step = channels * step_frames;
+    let started = Instant::now();
+    let mut frames = 0u64;
+    let mut chunk = Vec::with_capacity(step);
+    for sample in samples {
+        if stop.load(Ordering::Acquire) {
+            return WavEnd::Stopped;
+        }
+        let Ok(sample) = sample else {
+            return WavEnd::Unreadable;
+        };
+        chunk.push(sample);
+        if chunk.len() == step {
+            frames += step_frames as u64;
+            if !pace(fast, started, frames, rate, stop) {
+                return WavEnd::Stopped;
+            }
+            pipeline.push_f32(&chunk, channels, step_frames, tx);
+            chunk.clear();
+        }
+    }
+    // The last partial step: wait for its real length, then pad it to a full resampler chunk.
+    let real_frames = chunk.len() / channels;
+    if real_frames > 0 {
+        frames += real_frames as u64;
+        if !pace(fast, started, frames, rate, stop) {
+            return WavEnd::Stopped;
+        }
+        chunk.resize(step, 0.0);
+        pipeline.push_f32(&chunk, channels, real_frames, tx);
+    }
+    WavEnd::Finished
+}
+
+/// Waits until `frames` frames of real time have passed since `started`. Returns false if
+/// stop was requested. Sleeps in short slices so a stop is seen quickly.
+fn pace(fast: bool, started: Instant, frames: u64, rate: u32, stop: &AtomicBool) -> bool {
     if fast {
         return true;
     }
     let deadline = started + Duration::from_secs_f64(frames as f64 / rate as f64);
-    thread::sleep(deadline.saturating_duration_since(Instant::now()));
-    true
+    loop {
+        if stop.load(Ordering::Acquire) {
+            return false;
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return true;
+        }
+        thread::sleep(left.min(Duration::from_millis(20)));
+    }
 }
 
 struct Pipeline {
@@ -670,6 +736,15 @@ impl Pipeline {
         self.out_samples
             .resize(end.saturating_sub(self.block_start as usize), 0.0);
         self.emit_blocks(tx);
+    }
+    /// Ends the audio before a gap of `frames` input frames that were never captured. The
+    /// partial block is discarded, so no block joins audio across the gap. The clock moves past
+    /// the gap, rounded up to a block boundary, and the resampler starts fresh.
+    fn skip(&mut self, frames: u64) -> Result<(), rubato::ResamplerConstructionError> {
+        let lost = (frames as u128 * SAMPLE_RATE as u128).div_ceil(self.input_rate as u128) as u64;
+        let resume = self.next_start() + lost.div_ceil(BLOCK_SIZE as u64) * BLOCK_SIZE as u64;
+        *self = Pipeline::new(self.input_rate, resume)?;
+        Ok(())
     }
     fn next_start(&self) -> u64 {
         let elapsed =
@@ -972,15 +1047,29 @@ mod tests {
     }
     /// 640 samples (four 10 ms chunks, two blocks) of a constant, audible level.
     fn tone() -> CaptureRead {
-        CaptureRead::Bytes(
-            vec![0.5f32; 640]
+        CaptureRead::Bytes {
+            bytes: vec![0.5f32; 640]
                 .iter()
                 .flat_map(|v| v.to_ne_bytes())
                 .collect(),
-        )
+            dropped: 0,
+        }
     }
     fn silence(samples: usize) -> CaptureRead {
-        CaptureRead::Bytes(vec![0u8; samples * 4])
+        CaptureRead::Bytes {
+            bytes: vec![0u8; samples * 4],
+            dropped: 0,
+        }
+    }
+    /// The 640-sample tone, with `dropped` frames lost after it.
+    fn tone_then_drop(dropped: u64) -> CaptureRead {
+        CaptureRead::Bytes {
+            bytes: vec![0.5f32; 640]
+                .iter()
+                .flat_map(|v| v.to_ne_bytes())
+                .collect(),
+            dropped,
+        }
     }
     /// Runs the real loop against the fake and returns everything it sent.
     fn run(requested: &str, host: &mut FakeHost) -> Vec<Event> {
@@ -1172,19 +1261,108 @@ mod tests {
     #[test]
     fn callback_drops_a_whole_buffer_when_the_ring_is_full() {
         let (mut producer, mut consumer) = rtrb::RingBuffer::<u8>::new(12);
-        assert_eq!(
-            push_whole_frames(&mut producer, &[1, 2, 3, 4, 5, 6, 7, 8], 4),
-            0
-        );
-        // 8 bytes do not fit in the 4 free slots: nothing from this buffer is kept.
-        assert_eq!(push_whole_frames(&mut producer, &[9; 8], 4), SIGNAL_XRUN);
-        // 6 bytes are one whole 4-byte frame plus a partial frame, which is dropped.
-        assert_eq!(
-            push_whole_frames(&mut producer, &[10, 11, 12, 13, 14, 15], 4),
-            0
-        );
+        let dropped = AtomicU64::new(0);
+        capture_callback(&mut producer, &[1, 2, 3, 4, 5, 6, 7, 8], 4, &dropped);
+        // 8 bytes do not fit in the 4 free slots: nothing from this buffer is kept, and both frames count.
+        capture_callback(&mut producer, &[9; 8], 4, &dropped);
+        assert_eq!(dropped.load(Ordering::Relaxed), 2);
+        // 6 bytes are one whole 4-byte frame plus a partial frame, which is dropped without counting.
+        capture_callback(&mut producer, &[10, 11, 12, 13, 14, 15], 4, &dropped);
+        assert_eq!(dropped.load(Ordering::Relaxed), 2);
         let kept: Vec<u8> = std::iter::from_fn(|| consumer.pop().ok()).collect();
         assert_eq!(kept, vec![1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13]);
+    }
+
+    #[test]
+    fn overflow_leaves_a_gap_of_the_dropped_size_and_joins_no_audio() {
+        let mut host = FakeHost::new(
+            &["mic-a"],
+            Some("mic-a"),
+            vec![Attempt::Stream(vec![
+                now_read(tone()),
+                now_read(tone_then_drop(1_000)),
+                now_read(tone()),
+            ])],
+        );
+        let events = run("mic-a", &mut host);
+        // The tone fills blocks 0..512 and leaves 128 samples. The drop then ends that stretch at
+        // 1280. 1000 lost frames round up to 1024, so the next block starts at 2304.
+        assert_eq!(
+            trace(&events),
+            words(&[
+                "opened",
+                "block:0",
+                "block:256",
+                "block:512",
+                "block:768",
+                "block:1024",
+                "block:2304",
+                "block:2560",
+            ])
+        );
+    }
+
+    #[test]
+    fn real_ring_overflow_is_counted_and_stamped_as_a_gap() {
+        // A 4096-byte ring holds 2 of the 480-frame callbacks. The reader drains it every third
+        // callback, so the producer overflows on each cycle.
+        let frame_bytes = 4;
+        let callback_frames = 480;
+        let (mut producer, mut consumer) = rtrb::RingBuffer::<u8>::new(4096);
+        let dropped = AtomicU64::new(0);
+        let mut pipeline = Pipeline::new(16_000, 0).unwrap();
+        let mut frames = FrameAssembler::default();
+        let (tx, rx) = mpsc::sync_channel(4096);
+        let mut skips = 0u64;
+        let callbacks = 30;
+        for index in 0..callbacks {
+            let data: Vec<u8> = std::iter::repeat_n(0.5f32, callback_frames)
+                .flat_map(|v| v.to_ne_bytes())
+                .collect();
+            capture_callback(&mut producer, &data, frame_bytes, &dropped);
+            if index % 3 == 2 {
+                let mut bytes = Vec::new();
+                while let Ok(byte) = consumer.pop() {
+                    bytes.push(byte);
+                }
+                let lost = dropped.swap(0, Ordering::AcqRel);
+                let decoded = frames.push(&bytes, 4, 1, cpal::SampleFormat::F32);
+                pipeline.push_mono(&decoded.mono, decoded.mono.len(), &tx);
+                if lost > 0 {
+                    pipeline.skip(lost).unwrap();
+                    skips += 1;
+                }
+            }
+        }
+        let total_dropped = 10 * callback_frames as u64;
+        let starts: Vec<u64> = rx
+            .try_iter()
+            .filter_map(|event| match event {
+                Event::Block(block) => Some(block.start),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(skips, 10);
+        // Blocks never overlap, and the gaps add up to the dropped time plus at most a few
+        // hundred samples per gap (the discarded partial block and the round-up).
+        let gaps: u64 = starts
+            .windows(2)
+            .map(|pair| {
+                assert!(
+                    pair[1] >= pair[0] + BLOCK_SIZE as u64,
+                    "overlap at {pair:?}"
+                );
+                pair[1] - pair[0] - BLOCK_SIZE as u64
+            })
+            .sum();
+        assert!(
+            gaps >= total_dropped,
+            "gaps {gaps} < dropped {total_dropped}"
+        );
+        assert!(
+            gaps <= total_dropped + skips * 700,
+            "gaps {gaps} far above dropped {total_dropped}"
+        );
     }
 
     #[test]

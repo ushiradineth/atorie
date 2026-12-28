@@ -3,8 +3,18 @@ use mope_voice::audio::{self, Event, Options, Source};
 use std::time::{Duration, Instant};
 
 fn wav(bits: u16, float: bool, rate: u32, channels: u16) -> std::path::PathBuf {
+    wav_frames(bits, float, rate, channels, rate as usize)
+}
+
+fn wav_frames(
+    bits: u16,
+    float: bool,
+    rate: u32,
+    channels: u16,
+    frames_total: usize,
+) -> std::path::PathBuf {
     let path = std::env::temp_dir().join(format!(
-        "mope-audio-{}-{bits}-{float}-{rate}-{channels}.wav",
+        "mope-audio-{}-{bits}-{float}-{rate}-{channels}-{frames_total}.wav",
         std::process::id()
     ));
     let spec = WavSpec {
@@ -18,8 +28,7 @@ fn wav(bits: u16, float: bool, rate: u32, channels: u16) -> std::path::PathBuf {
         },
     };
     let mut writer = WavWriter::create(&path, spec).unwrap();
-    let frames = rate as usize;
-    for frame in 0..frames {
+    for frame in 0..frames_total {
         let sample = (std::f32::consts::TAU * 440.0 * frame as f32 / rate as f32).sin() * 0.6;
         for channel in 0..channels {
             let value = if channels == 2 && channel == 1 {
@@ -88,5 +97,45 @@ fn wav_formats_rates_and_channels_resample_to_mono_16khz() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn real_time_wav_releases_blocks_when_due_not_in_bursts() {
+    // Without pacing, a 0.4 s clip would finish in a few ms. In bursts, several blocks would
+    // arrive within a few ms of each other.
+    for rate in [16_000u32, 48_000] {
+        let frames = rate as usize * 2 / 5;
+        let path = wav_frames(16, false, rate, 1, frames);
+        let started = Instant::now();
+        let stream = audio::open(Options {
+            source: Source::Wav(path.clone()),
+            fast: false,
+        });
+        let mut arrivals = Vec::new();
+        loop {
+            match stream
+                .events
+                .recv_timeout(Duration::from_secs(5))
+                .expect("WAV stalled")
+            {
+                Event::Opened => {}
+                Event::Block(_) => arrivals.push(started.elapsed()),
+                Event::End => break,
+                Event::Fault(fault) => panic!("generated WAV fault: {fault:?}"),
+            }
+        }
+        std::fs::remove_file(path).unwrap();
+        let body = &arrivals[..arrivals.len() - 2];
+        let last = *body.last().unwrap();
+        assert!(
+            last >= Duration::from_millis(350),
+            "{rate}Hz 0.4 s clip: blocks ended at {last:?}, not paced"
+        );
+        let min_gap = body.windows(2).map(|pair| pair[1] - pair[0]).min().unwrap();
+        assert!(
+            min_gap >= Duration::from_millis(4),
+            "{rate}Hz: blocks arrived {min_gap:?} apart, in a burst"
+        );
     }
 }
