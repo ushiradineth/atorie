@@ -351,3 +351,24 @@ fn saved_profile_is_quantised_once_and_roundtrips() {
         Command::Profile { data }
     );
 }
+
+#[test]
+fn fractional_twelve_db_profiles_survive_rounding_and_command_parsing() {
+    for cents in 0..5000 {
+        let mut p = profile();
+        p.mouth.hi = -(cents as f32) / 100.;
+        p.mouth.lo = p.mouth.hi - 12.;
+        p.round_wire();
+        assert!(p.valid(), "hi={}, lo={}", p.mouth.hi, p.mouth.lo);
+        let command = Command::Profile {
+            data: Box::new(p.clone()),
+        };
+        assert_eq!(
+            Command::parse(&serde_json::to_string(&command).unwrap()).unwrap(),
+            command
+        );
+        p.mouth.lo = p.mouth.hi - 11.99;
+        p.round_wire();
+        assert!(!p.valid(), "accepted an interval below 12 dB");
+    }
+}

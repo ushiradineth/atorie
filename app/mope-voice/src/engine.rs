@@ -1,6 +1,6 @@
 //! Single stdout/mouth owner and isolated emotion worker. No microphone APIs here.
 use crate::{
-    audio::{self},
+    audio,
     calib::Calibrator,
     emotion, mouth,
     wire::{Command, Message, Mode, Operation, Profile, Tune, Writer},
@@ -15,7 +15,7 @@ use std::{
 
 enum Control {
     Tune(Tune),
-    Block(Box<emotion::SpeechBlock>),
+    Block(Box<WorkBlock>),
     Profile(Option<emotion::ProfilePart>),
     Fit {
         generation: u64,
@@ -25,8 +25,18 @@ enum Control {
 }
 enum Reply {
     Ready(Mode, Option<crate::wire::Fault>),
-    State(u64, emotion::Output),
+    State(u64, u64, emotion::Output),
     Fit(u64, Option<Box<Profile>>),
+}
+struct WorkBlock {
+    generation: u64,
+    input: emotion::SpeechBlock,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SourceState {
+    Active,
+    Draining,
+    Inactive,
 }
 /// Worker controls are reliable and processed before queued audio. Audio backlog is capped
 /// at 256 blocks (4.096 s); newest blocks may be dropped if inference falls behind. Sample
@@ -35,7 +45,7 @@ enum Reply {
 /// Neither path waits for emotion work on the mouth thread.
 struct Worker {
     controls: Sender<Control>,
-    blocks: SyncSender<emotion::SpeechBlock>,
+    blocks: SyncSender<WorkBlock>,
     replies: Receiver<Reply>,
     fast: bool,
 }
@@ -45,7 +55,7 @@ impl Worker {
         fast: bool,
     ) -> Self {
         let (ct, cr) = mpsc::channel();
-        let (bt, br) = mpsc::sync_channel::<emotion::SpeechBlock>(256);
+        let (bt, br) = mpsc::sync_channel::<WorkBlock>(256);
         let (rt, rr) = mpsc::channel();
         thread::spawn(move || {
             let (mut processor, fault) = factory();
@@ -54,12 +64,19 @@ impl Worker {
                 return;
             }
             let mut state = emotion::Output::default();
+            let mut generation = 0;
             loop {
                 loop {
                     match cr.try_recv() {
                         Ok(Control::Tune(t)) => processor.tune(&t),
                         Ok(Control::Block(input)) => {
-                            if !process_block(&mut processor, *input, &mut state, &rt) {
+                            if !process_block(
+                                &mut processor,
+                                *input,
+                                &mut generation,
+                                &mut state,
+                                &rt,
+                            ) {
                                 return;
                             }
                         }
@@ -88,7 +105,7 @@ impl Worker {
                 }
                 match br.recv_timeout(Duration::from_millis(1)) {
                     Ok(input) => {
-                        if !process_block(&mut processor, input, &mut state, &rt) {
+                        if !process_block(&mut processor, input, &mut generation, &mut state, &rt) {
                             return;
                         }
                     }
@@ -107,15 +124,22 @@ impl Worker {
 }
 fn process_block<E: emotion::Processor>(
     processor: &mut E,
-    input: emotion::SpeechBlock,
+    work: WorkBlock,
+    generation: &mut u64,
     state: &mut emotion::Output,
     replies: &Sender<Reply>,
 ) -> bool {
+    if work.generation != *generation {
+        *generation = work.generation;
+        *state = emotion::Output::default();
+    }
+    let input = work.input;
     if let Some(output) = processor.process(&input.block, input.speech) {
         *state = output;
     }
     replies
         .send(Reply::State(
+            work.generation,
             input.block.start + audio::BLOCK_SIZE as u64,
             state.clone(),
         ))
@@ -131,7 +155,9 @@ pub struct Engine<M, W> {
     at: u64,
     mode: Option<Mode>,
     opens: usize,
-    finished: bool,
+    source: SourceState,
+    generation: u64,
+    pending: usize,
     deferred: VecDeque<Reply>,
 }
 impl<M: mouth::Processor, W: Write> Engine<M, W> {
@@ -150,7 +176,9 @@ impl<M: mouth::Processor, W: Write> Engine<M, W> {
             at: 0,
             mode: None,
             opens: 0,
-            finished: false,
+            source: SourceState::Active,
+            generation: 0,
+            pending: 0,
             deferred: VecDeque::new(),
         }
     }
@@ -193,17 +221,38 @@ impl<M: mouth::Processor, W: Write> Engine<M, W> {
         self.poll()?;
         match event {
             audio::Event::Opened => {
+                self.generation = self.generation.wrapping_add(1);
+                self.pending = 0;
+                self.source = SourceState::Active;
+                self.deferred.clear();
                 self.opens += 1;
                 self.ready()?;
             }
             audio::Event::Fault(code) => {
                 self.writer.send(self.at, Message::Fault { code })?;
+                if matches!(
+                    code,
+                    crate::wire::Fault::Lost
+                        | crate::wire::Fault::Busy
+                        | crate::wire::Fault::Denied
+                        | crate::wire::Fault::NoMic
+                ) {
+                    self.generation = self.generation.wrapping_add(1);
+                    self.pending = 0;
+                    self.source = SourceState::Inactive;
+                    self.deferred.clear();
+                    self.calib.cancel();
+                    self.quiet()?;
+                }
             }
             audio::Event::End => {
-                self.finished = true;
+                self.source = SourceState::Draining;
                 self.poll()?;
             }
             audio::Event::Block(block) => {
+                if self.source != SourceState::Active {
+                    return Ok(());
+                }
                 self.at = block.start + audio::BLOCK_SIZE as u64;
                 let out = self.mouth.process(&block);
                 self.writer.send(
@@ -250,14 +299,23 @@ impl<M: mouth::Processor, W: Write> Engine<M, W> {
                         talk: r.talk,
                     });
                 }
-                let input = emotion::SpeechBlock {
-                    block,
-                    speech: out.confirmed,
+                let input = WorkBlock {
+                    generation: self.generation,
+                    input: emotion::SpeechBlock {
+                        block,
+                        speech: out.confirmed,
+                    },
                 };
-                if self.worker.fast {
-                    let _ = self.worker.controls.send(Control::Block(Box::new(input)));
+                let sent = if self.worker.fast {
+                    self.worker
+                        .controls
+                        .send(Control::Block(Box::new(input)))
+                        .is_ok()
                 } else {
-                    let _ = self.worker.blocks.try_send(input);
+                    self.worker.blocks.try_send(input).is_ok()
+                };
+                if sent {
+                    self.pending += 1;
                 }
             }
         }
@@ -278,8 +336,8 @@ impl<M: mouth::Processor, W: Write> Engine<M, W> {
             Message::Mood {
                 mood: state.mood,
                 level: state.level,
-                arousal: state.arousal,
-                valence: state.valence,
+                arousal: state.arousal.clamp(-1., 1.),
+                valence: state.valence.clamp(-1., 1.),
             },
         )?;
         if self.mode == Some(Mode::Model) {
@@ -287,9 +345,19 @@ impl<M: mouth::Processor, W: Write> Engine<M, W> {
         }
         Ok(())
     }
+    fn quiet(&mut self) -> io::Result<()> {
+        self.writer.send(
+            self.at,
+            Message::Mouth {
+                open: 0.,
+                v: [1., 0., 0., 0., 0.],
+            },
+        )?;
+        self.emit_state(self.at, emotion::Output::default())
+    }
     pub fn poll(&mut self) -> io::Result<()> {
         loop {
-            let reply = if self.finished {
+            let reply = if self.source == SourceState::Draining {
                 self.deferred
                     .pop_front()
                     .or_else(|| self.worker.replies.try_recv().ok())
@@ -299,10 +367,14 @@ impl<M: mouth::Processor, W: Write> Engine<M, W> {
             let Some(reply) = reply else {
                 break;
             };
+            if matches!(&reply, Reply::State(generation, ..) if *generation != self.generation || self.source == SourceState::Inactive)
+            {
+                continue;
+            }
             // Offline replay emits mouth/meter immediately, then emotion in source order
             // after EOF. This makes the complete stdout order independent of CPU scheduling.
             if self.worker.fast
-                && !self.finished
+                && self.source == SourceState::Active
                 && matches!(reply, Reply::State(..) | Reply::Fit(..))
             {
                 self.deferred.push_back(reply);
@@ -316,7 +388,8 @@ impl<M: mouth::Processor, W: Write> Engine<M, W> {
                         self.writer.send(self.at, Message::Fault { code })?;
                     }
                 }
-                Reply::State(at, output) => {
+                Reply::State(_, at, output) => {
+                    self.pending -= 1;
                     self.emit_state(at, output)?;
                 }
                 Reply::Fit(generation, candidate) => {
@@ -340,6 +413,10 @@ impl<M: mouth::Processor, W: Write> Engine<M, W> {
                     }
                 }
             }
+        }
+        if self.source == SourceState::Draining && self.pending == 0 {
+            self.source = SourceState::Inactive;
+            self.quiet()?;
         }
         Ok(())
     }

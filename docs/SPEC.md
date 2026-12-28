@@ -183,6 +183,8 @@ new `Settings` fields, and test with a real old file.
 - A calibration profile contains only the numeric schema below and may be saved locally in Settings. Never send profile data to a page. It may not contain audio, strings, paths or identifiers.
 - SenseVoice reads only output rows 1 (emotion) and 2 (event). Never decode other rows or ship a token table.
 - Closing stdin ends the child within 500 ms, even if capture, inference or stdout is blocked. Changing the mic restarts the child. Tune and profile commands apply without restarting it.
+- Source faults `lost`, `busy`, `denied` and `no_mic` immediately close the mouth, send neutral mood and, in model mode, end the laugh. They cancel in-progress calibration while preserving its saved profile. Ignore queued pre-loss emotion results and further blocks until a new stream opens; they must not restore stale voice state, including after reconnect. `silent`, `model_bad` and `none` do not mark a source loss. Audio need not synthesize silence during an outage.
+- WAV EOF first drains the emotion results for accepted blocks, including deferred results under `--fast`, then closes the mouth, sends neutral mood and ends any model-mode laugh. Later polls cannot restore the ended state. This resets voice output without stopping the child or releasing held input keys.
 - `--fast` removes WAV pacing and retains every emotion block in source order. Live capture bounds the emotion backlog to 256 blocks; a larger inference stall may drop blocks, whose sample offsets expose the gap. Fast replay sends mouth, meter and calibration progress as it reads blocks, then emits derived emotion results in source order after WAV EOF. It waits for module initialization before opening the source, so the complete stdout order is independent of worker scheduling. All elapsed times and rate limits use 16 kHz sample counts, never a wall clock. One block has 256 mono f32 samples (16 ms).
 
 ### Calibration profile v1
@@ -193,7 +195,7 @@ The `data` object in both profile directions has exactly these fields. All array
 {"version":1,"mouth":{"noise":-70,"lo":-42,"hi":-20,"vowels":[[0,0,0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0,0,0]],"sd":[1,1,1,1,1,1,1,1,1,1,1,1]},"emotion":{"mean":[0,0,0,0,0,0,0,0],"sd":[1,1,1,1,1,1,1,1]}}
 ```
 
-- `version` is the integer 1. `noise`, `lo`, `hi` are -90..0 dBFS, with `hi - lo >= 12`.
+- `version` is the integer 1. `noise`, `lo`, `hi` are -90..0 dBFS, with `hi - lo >= 12`. Validation allows 0.00001 dB of binary float rounding error at this boundary; a two-decimal interval of 11.99 dB is invalid.
 - `vowels` has five 12-MFCC templates, already blended half generic and half personal, in aa, ih, ou, ee, oh order. Values are -10000..10000. Mouth `sd` is a shared 12-value scale, each 0.000001..10000.
 - Emotion `mean` and `sd` each have eight values in loud, pitch, high, H, S, A, N, U order. Means are -10000..10000, sds are 0..10000. The algorithm applies its feature-specific floors, including when sd is zero. Basic mode uses only the first three entries.
 - The entire profile message is at most 4096 bytes. Invalid or unknown-version profiles never replace a saved profile. Calibration rounds numbers before installing the result, so saving and loading that result is unchanged. A rounded result that fails validation preserves the old profile.

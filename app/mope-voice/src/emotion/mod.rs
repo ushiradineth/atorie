@@ -41,8 +41,11 @@ pub struct SpeechBlock {
 #[derive(Clone, Debug)]
 pub struct Output {
     pub mood: Mood,
+    /// Finite mood intensity in 0..1; neutral has level 0.
     pub level: f32,
+    /// Finite, unclamped score used by the mood rules. The engine clamps only the wire value.
     pub arousal: f32,
+    /// Finite, unclamped score; always zero in basic mode. Clamped only on the wire.
     pub valence: f32,
     pub laugh: bool,
 }

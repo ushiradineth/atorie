@@ -34,7 +34,8 @@ impl ProfilePart {
         range(self.noise, -90., 0.)
             && range(self.lo, -90., 0.)
             && range(self.hi, -90., 0.)
-            && self.hi - self.lo >= 12.
+            // A fractional 12 dB interval can round down by a few f32 ulps.
+            && self.hi - self.lo >= 12. - 0.00001
             && self
                 .vowels
                 .iter()

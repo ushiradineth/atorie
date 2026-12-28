@@ -474,15 +474,10 @@ fn fast_replay_keeps_every_block_and_sample_timed_outputs_are_deterministic() {
         wait_for(|| {
             engine.poll().unwrap();
             count.load(Ordering::SeqCst) == 640
-                && sink.messages().iter().any(|m| {
-                    matches!(
-                        m,
-                        Message::Mood {
-                            mood: Mood::Neutral,
-                            ..
-                        }
-                    )
-                })
+                && sink
+                    .messages()
+                    .iter()
+                    .any(|m| matches!(m, Message::Mouth { open: 0., .. }))
         });
         let all = sink.messages();
         assert_eq!(count.load(Ordering::SeqCst), 640);
@@ -509,4 +504,217 @@ fn each_reopen_emits_ready_even_when_mode_does_not_change() {
             .count()
             == 2
     });
+}
+
+struct ModelEmotion {
+    arousal: f32,
+    valence: f32,
+    blocked_at: Option<u64>,
+    entered: mpsc::Sender<u64>,
+    release: mpsc::Receiver<()>,
+}
+impl emotion::Processor for ModelEmotion {
+    fn mode(&self) -> Mode {
+        Mode::Model
+    }
+    fn process(&mut self, block: &Block, speech: bool) -> Option<emotion::Output> {
+        self.entered.send(block.start).unwrap();
+        if self.blocked_at == Some(block.start) {
+            self.release.recv().unwrap();
+        }
+        speech.then_some(emotion::Output {
+            mood: Mood::Hype,
+            level: 1.,
+            arousal: self.arousal,
+            valence: self.valence,
+            laugh: true,
+        })
+    }
+    fn tune(&mut self, _: &Tune) {}
+    fn load_profile(&mut self, _: Option<&emotion::ProfilePart>) {}
+    fn fit_baseline(&mut self, _: &[emotion::SpeechBlock]) -> Option<emotion::ProfilePart> {
+        None
+    }
+}
+fn model_emotion(blocked_at: Option<u64>) -> (ModelEmotion, mpsc::Receiver<u64>, mpsc::Sender<()>) {
+    let (entered, observed) = mpsc::channel();
+    let (release, waiting) = mpsc::channel();
+    (
+        ModelEmotion {
+            arousal: 0.8,
+            valence: 0.5,
+            blocked_at,
+            entered,
+            release: waiting,
+        },
+        observed,
+        release,
+    )
+}
+fn assert_quiet(messages: &[Message]) {
+    assert!(matches!(
+        messages
+            .iter()
+            .rev()
+            .find(|m| matches!(m, Message::Mouth { .. })),
+        Some(Message::Mouth { open: 0., .. })
+    ));
+    assert!(matches!(
+        messages
+            .iter()
+            .rev()
+            .find(|m| matches!(m, Message::Mood { .. })),
+        Some(Message::Mood {
+            mood: Mood::Neutral,
+            level: 0.,
+            arousal: 0.,
+            valence: 0.
+        })
+    ));
+    assert!(matches!(
+        messages
+            .iter()
+            .rev()
+            .find(|m| matches!(m, Message::Laugh { .. })),
+        Some(Message::Laugh { on: false })
+    ));
+}
+#[test]
+fn source_loss_closes_voice_but_silent_and_model_bad_do_not() {
+    for code in [Fault::Lost, Fault::Busy, Fault::Denied, Fault::NoMic] {
+        let (model, _observed, _release) = model_emotion(None);
+        let sink = Sink::default();
+        let mut engine = Engine::new(mouth(), sink.clone(), move || (model, None), false);
+        engine.event(audio::Event::Opened).unwrap();
+        engine.event(audio::Event::Block(block(0, true))).unwrap();
+        wait_for(|| {
+            engine.poll().unwrap();
+            sink.messages().contains(&Message::Laugh { on: true })
+        });
+        for advisory in [Fault::Silent, Fault::ModelBad, Fault::None] {
+            engine.event(audio::Event::Fault(advisory)).unwrap();
+            let messages = sink.messages();
+            assert!(
+                matches!(messages.iter().rev().find(|m| matches!(m, Message::Mouth { .. })), Some(Message::Mouth { open, .. }) if *open > 0.)
+            );
+            assert!(matches!(
+                messages
+                    .iter()
+                    .rev()
+                    .find(|m| matches!(m, Message::Laugh { .. })),
+                Some(Message::Laugh { on: true })
+            ));
+        }
+        engine.event(audio::Event::Fault(code)).unwrap();
+        assert_quiet(&sink.messages());
+    }
+}
+#[test]
+fn late_pre_loss_replies_cannot_reopen_voice_even_after_reconnect() {
+    let (model, observed, release) = model_emotion(Some(256));
+    let sink = Sink::default();
+    let mut engine = Engine::new(mouth(), sink.clone(), move || (model, None), false);
+    engine.event(audio::Event::Opened).unwrap();
+    engine.event(audio::Event::Block(block(0, true))).unwrap();
+    assert_eq!(observed.recv_timeout(Duration::from_secs(1)).unwrap(), 0);
+    wait_for(|| {
+        engine.poll().unwrap();
+        sink.messages().contains(&Message::Laugh { on: true })
+    });
+    engine.event(audio::Event::Block(block(256, true))).unwrap();
+    assert_eq!(observed.recv_timeout(Duration::from_secs(1)).unwrap(), 256);
+    engine.event(audio::Event::Block(block(512, true))).unwrap();
+    engine.event(audio::Event::Fault(Fault::Lost)).unwrap();
+    let loss = sink.messages().len();
+    release.send(()).unwrap();
+    assert_eq!(observed.recv_timeout(Duration::from_secs(1)).unwrap(), 512);
+    engine.poll().unwrap();
+    assert_quiet(&sink.messages());
+    engine.event(audio::Event::Opened).unwrap();
+    engine
+        .event(audio::Event::Block(block(768, false)))
+        .unwrap();
+    assert_eq!(observed.recv_timeout(Duration::from_secs(1)).unwrap(), 768);
+    engine.poll().unwrap();
+    assert_quiet(&sink.messages());
+    assert!(!sink.messages()[loss..].iter().any(|m| matches!(
+        m,
+        Message::Mood {
+            mood: Mood::Hype,
+            ..
+        } | Message::Laugh { on: true }
+    )));
+    engine
+        .event(audio::Event::Block(block(1024, true)))
+        .unwrap();
+    wait_for(|| {
+        engine.poll().unwrap();
+        sink.messages()[loss..].contains(&Message::Laugh { on: true })
+    });
+}
+#[test]
+fn wav_end_resets_voice_after_all_live_or_deferred_emotion_results() {
+    for fast in [false, true] {
+        let (model, observed, release) = model_emotion(Some(256));
+        let sink = Sink::default();
+        let mut engine = Engine::new(mouth(), sink.clone(), move || (model, None), fast);
+        engine.event(audio::Event::Opened).unwrap();
+        wait_for(|| {
+            engine.poll().unwrap();
+            engine.initialized()
+        });
+        engine.event(audio::Event::Block(block(0, true))).unwrap();
+        assert_eq!(observed.recv_timeout(Duration::from_secs(1)).unwrap(), 0);
+        engine.event(audio::Event::Block(block(256, true))).unwrap();
+        assert_eq!(observed.recv_timeout(Duration::from_secs(1)).unwrap(), 256);
+        engine.event(audio::Event::End).unwrap();
+        assert!(
+            matches!(sink.messages().iter().rev().find(|m| matches!(m, Message::Mouth { .. })), Some(Message::Mouth { open, .. }) if *open > 0.)
+        );
+        release.send(()).unwrap();
+        wait_for(|| {
+            engine.poll().unwrap();
+            sink.messages()
+                .iter()
+                .any(|m| matches!(m, Message::Mouth { open: 0., .. }))
+        });
+        assert_quiet(&sink.messages());
+        assert!(sink.messages().contains(&Message::Laugh { on: true }));
+        let stopped = sink.messages().len();
+        engine.event(audio::Event::Block(block(512, true))).unwrap();
+        engine.poll().unwrap();
+        assert_eq!(sink.messages().len(), stopped);
+    }
+}
+#[test]
+fn emotion_scores_are_clamped_at_output_and_the_engine_keeps_running() {
+    let (mut model, observed, _release) = model_emotion(None);
+    model.arousal = 1.3;
+    model.valence = -1.4;
+    let sink = Sink::default();
+    let mut engine = Engine::new(mouth(), sink.clone(), move || (model, None), false);
+    engine.event(audio::Event::Opened).unwrap();
+    engine.event(audio::Event::Block(block(0, true))).unwrap();
+    wait_for(|| {
+        engine.poll().unwrap();
+        sink.messages().contains(&Message::Mood {
+            mood: Mood::Hype,
+            level: 1.,
+            arousal: 1.,
+            valence: -1.,
+        })
+    });
+    assert_eq!(observed.recv_timeout(Duration::from_secs(1)).unwrap(), 0);
+    engine
+        .event(audio::Event::Block(block(256, false)))
+        .unwrap();
+    assert_eq!(observed.recv_timeout(Duration::from_secs(1)).unwrap(), 256);
+    engine.poll().unwrap();
+    assert!(matches!(
+        sink.messages()
+            .iter()
+            .rev()
+            .find(|m| matches!(m, Message::Mouth { .. })),
+        Some(Message::Mouth { open: 0., .. })
+    ));
 }
