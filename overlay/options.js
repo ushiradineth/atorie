@@ -61,20 +61,33 @@ window.MOPE_CHARACTER = {
     if (voice && enabled && mood !== 'neutral' && level > 0) return { mood, level };
     return { mood: heat > .95 ? 'hype' : 'neutral', level: heat > .95 ? 1 : 0 };
   },
-  blendMouth(open, weights) {
-    const sizes = [[1, 1.2], [1.2, .5], [.5, .6], [1.25, .75], [.75, 1]];
+  // How big the panel's Mouth size (0.3 to 2) draws the mouth, 1 at 100%.
+  mouthScale(setting = 1) {
+    return setting < 1 ? .22 + .78 * setting : 1 + (setting - 1) * .3;
+  },
+  // The talking mouth as what it adds to the resting smile (half width .075, sag .075, closed).
+  // `open` drives the opening; `wide`, eased more slowly by the caller, drives width and upper line.
+  blendMouth(open, weights, setting = 1, wide = open) {
+    // fully open: half width, sag of the upper line, opening, teeth, tongue; for aa ih ou ee oh
+    const shapes = [[.112, .03, .118, 0, 1], [.133, .045, .062, 1, 0], [.078, .02, .084, 0, .3], [.135, .042, .082, 1, .5], [.093, .02, .11, 0, .7]];
     const sum = weights.reduce((a, b) => a + b, 0);
     const v = sum > 0 ? weights.map(n => n / sum) : [1, 0, 0, 0, 0];
-    const amount = open ** .6;
-    return { width: .19 * amount * v.reduce((n, w, i) => n + w * sizes[i][0], 0),
-      height: .2 * amount * v.reduce((n, w, i) => n + w * sizes[i][1], 0),
-      teeth: v[1] + v[3], tongue: v[0] + v[3] };
+    const mix = k => v.reduce((n, w, i) => n + w * shapes[i][k], 0);
+    const scale = window.MOPE_CHARACTER.mouthScale(setting), spread = Math.min(1, wide ** .9 * 1.2);
+    return { width: (mix(0) - .075) * scale * spread,
+      sag: (mix(1) - .075) * Math.min(1, scale) * spread,
+      height: mix(2) * scale * open ** .7,
+      teeth: mix(3), tongue: mix(4) };
   },
-  placeMouth(height, floor, ceiling, minimum = .06) {
-    const readable = Math.min(height, minimum), space = ceiling - floor;
-    const fitted = Math.max(readable, Math.min(height, space / 2));
-    return { height: fitted, bottom: Math.max(floor, Math.min(-.26 - fitted, ceiling - 2 * fitted)),
-      raise: Math.max(0, 2 * readable - space) };
+  // Fits a mouth reaching from `bottom` to `top` between `floor` and `ceiling`: how far to slide it up,
+  // and how much to shrink it when the room is too small. The ceiling (glasses) wins over the floor.
+  placeMouth(bottom, top, floor, ceiling) {
+    const height = top - bottom, space = ceiling - floor;
+    if (space < height) {
+      const scale = Math.max(0, space / height);
+      return { scale, shift: (floor + ceiling) / 2 - scale * (bottom + top) / 2 };
+    }
+    return { scale: 1, shift: Math.min(Math.max(0, floor - bottom), ceiling - top) };
   },
   sliceTriangles(points, indices, left, right) {
     let bottom = Infinity, top = -Infinity;

@@ -36,23 +36,52 @@ test('pure: manual, sleep, voice, keyboard and neutral priority', () => {
   assert.deepEqual(choose({ heat: .951 }), { mood: 'hype', level: 1 });
 });
 
-test('pure: vowel sizes, weighted blending and opening scale', () => {
-  const expected = [[1, 1.2], [1.2, .5], [.5, .6], [1.25, .75], [.75, 1]];
-  for (let i = 0; i < 5; i++) for (const open of [0, .3, .6, 1]) {
-    const shape = blendMouth(open, expected.map((_, j) => +(i === j)));
-    assert.ok(Math.abs(shape.width - expected[i][0] * .19 * open ** .6) < 1e-12);
-    assert.ok(Math.abs(shape.height - expected[i][1] * .2 * open ** .6) < 1e-12);
+// The resting smile is half width .075, sag .075 (both mouth units); a talking shape adds to it.
+const SMILE = .075, INK = .044;
+const vowel = i => [0, 0, 0, 0, 0].map((_, j) => +(i === j));
+const drawn = (open, i, setting = 1) => {
+  const shape = blendMouth(open, vowel(i), setting);
+  const width = 2 * (SMILE + shape.width) + INK, height = SMILE + shape.sag + shape.height + INK;
+  return { ...plain(shape), width, height, gap: shape.height };
+};
+
+test('pure: a closed mouth is the smile, and shapes blend by weight', () => {
+  for (const setting of [.3, 1, 2]) for (let i = 0; i < 5; i++) {
+    const shape = blendMouth(0, vowel(i), setting);
+    assert.deepEqual([shape.width, shape.sag, shape.height].map(Math.abs), [0, 0, 0]);
   }
   const mix = blendMouth(.6, [.7, .1, 0, .2, 0]);
-  const a = blendMouth(.6, [1, 0, 0, 0, 0]), b = blendMouth(.6, [0, 1, 0, 0, 0]), c = blendMouth(.6, [0, 0, 0, 1, 0]);
-  assert.ok(Math.abs(mix.width - (.7 * a.width + .1 * b.width + .2 * c.width)) < 1e-12);
-  assert.ok(Math.abs(mix.height - (.7 * a.height + .1 * b.height + .2 * c.height)) < 1e-12);
-  assert.equal(mix.teeth, .1 + .2);
-  assert.equal(mix.tongue, .7 + .2);
+  const parts = [0, 1, 3].map(i => blendMouth(.6, vowel(i)));
+  for (const key of ['width', 'sag', 'height', 'teeth', 'tongue']) {
+    const expected = .7 * parts[0][key] + .1 * parts[1][key] + .2 * parts[2][key];
+    assert.ok(Math.abs(mix[key] - expected) < 1e-12, key);
+  }
   assert.deepEqual(plain(blendMouth(1, [0, 0, 0, 0, 0])), plain(blendMouth(1, [1, 0, 0, 0, 0])));
-  const quiet = blendMouth(.3, [1, 0, 0, 0, 0]), loud = blendMouth(1, [1, 0, 0, 0, 0]);
-  assert.ok(quiet.width / loud.width > .48, 'quiet speech remains clearly open');
-  assert.ok(quiet.width < loud.width, 'quiet speech remains milder than loud speech');
+  // width follows its own, slower input
+  const early = blendMouth(1, vowel(3), 1, .2), late = blendMouth(1, vowel(3), 1, 1);
+  assert.equal(early.height, late.height);
+  assert.ok(early.width < late.width / 2);
+});
+
+test('pure: talking mouths stay small, wider than tall, and Mouth size scales the drawing', () => {
+  const smile = 2 * SMILE + INK;
+  for (const setting of [.3, .5, 1, 2]) for (let i = 0; i < 5; i++) for (const open of [.1, .3, .6, 1]) {
+    const shape = drawn(open, i, setting);
+    assert.ok(shape.width >= smile, `never narrower than the smile: vowel ${i} at ${setting}`);
+    assert.ok(shape.width > 1.15 * shape.height, `wider than tall: vowel ${i} open ${open} at ${setting}`);
+    assert.ok(SMILE + shape.sag > 0, 'the upper line still smiles');
+  }
+  const widest = Math.max(...[0, 1, 2, 3, 4].map(i => drawn(1, i).width));
+  assert.ok(widest / smile >= 1.5 && widest / smile <= 1.8, `widest vowel is ${(widest / smile).toFixed(2)} smiles wide`);
+  // today's tallest mouth was .48 units
+  for (let i = 0; i < 5; i++) assert.ok(drawn(1, i).height <= .24);
+  for (let i = 0; i < 5; i++) {
+    const [tiny, half, full, double] = [.3, .5, 1, 2].map(setting => drawn(1, i, setting));
+    assert.ok(tiny.width <= half.width && half.width <= full.width, `vowel ${i} width: 30% to 100%`);
+    assert.ok(tiny.height < half.height && half.height < full.height, `vowel ${i} height: 30% < 50% < 100%`);
+    assert.ok(half.gap < .65 * full.gap, `vowel ${i}: 50% opens much less`);
+    assert.ok(double.height > full.height && double.width <= 1.3 * full.width && double.height <= .26);
+  }
 });
 
 test('pure: overlay inline scripts parse', async () => {
@@ -60,22 +89,16 @@ test('pure: overlay inline scripts parse', async () => {
   for (const [, code] of html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/g)) new vm.Script(code);
 });
 
-test('pure: constrained openings request pose space instead of becoming unreadable', () => {
-  for (const floor of [-.6, -.45, -.3, -.2]) for (const ceiling of [-.1, 0, .15]) {
-    for (const height of [0, .04, .1, .17, .24]) {
-      const placed = placeMouth(height, floor, ceiling);
-      assert.ok(placed.height <= height);
-      assert.ok(placed.height >= Math.min(height, .06));
-      if (!placed.raise) {
-        assert.ok(placed.bottom >= floor - 1e-12);
-        assert.ok(placed.bottom + 2 * placed.height <= ceiling + 1e-12);
-      }
-      if (height * 2 <= ceiling - floor) assert.equal(placed.height, height);
-    }
+test('pure: the mouth slides clear of the collar, never over the glasses, and shrinks only without room', () => {
+  for (const floor of [-.3, -.2, -.1, 0, .1]) for (const ceiling of [-.1, 0, .1, .2]) for (const height of [.1, .17, .24]) {
+    const bottom = -height / 2 - .03, top = bottom + height;
+    const { shift, scale } = placeMouth(bottom, top, floor, ceiling);
+    const low = scale * bottom + shift, high = scale * top + shift;
+    if (ceiling <= floor) continue;
+    assert.ok(low >= floor - 1e-12 && high <= ceiling + 1e-12, `${floor} ${ceiling} ${height}`);
+    if (height <= ceiling - floor) assert.equal(scale, 1);
+    if (floor <= bottom && top <= ceiling) assert.equal(shift, 0, 'a mouth with room stays on the smile');
   }
-  const tight = placeMouth(.2, .1, 0);
-  assert.equal(tight.height, .06, 'an open mouth never collapses to zero height');
-  assert.ok(tight.raise > 0, 'tight space requests a pose adjustment instead of hiding');
 });
 
 test('pure: projected triangles are clipped at the actual mouth width', () => {
@@ -125,7 +148,8 @@ function visibilityMatrix() {
   let samples = 0;
   const check = label => {
     const result = buddy.mouthCheck();
-    if (!result.visible || result.pixels.height < 5 || result.violations.length) {
+    // the ink alone is about 4 px here; a foreshortened corner leaves little more while the head is still moving
+    if (!result.visible || result.pixels.height < 4.5 || result.violations.length) {
       throw new Error(`${label}: ${JSON.stringify(result)}`);
     }
     samples++;
@@ -151,7 +175,7 @@ function visibilityMatrix() {
 }
 
 // Every 16 ms frame from the first one after the mouse settles: the mouth never crosses the bridge,
-// eyes or collar (mouthCheck), the face centre moves at most 5 px, and a mouth that should show
+// glasses, eyes or collar (mouthCheck), the face centre moves at most 5 px, and a mouth that should show
 // appears within 130 ms in a corner (16 ms centred). Surprised starts in the low corners also add
 // the expression's own body jump, which moves the face about 4.4 px on its own, so they get 6 px.
 function speechSafety() {
@@ -272,17 +296,156 @@ async function exercise({ evalJs, call, origin, navigate }) {
     mouthBounds.push({ width: rect.right - rect.x, height: rect.bottom - rect.y });
   }
   assert.equal(new Set(mouths).size, 5, 'all five vowels render differently');
-  assert.ok(mouthBounds[0].height > mouthBounds[1].height * 1.5, 'aa is taller than ih');
-  assert.ok(mouthBounds[1].width > mouthBounds[2].width * 1.8, 'ih is wider than ou');
-  assert.ok(mouthBounds[4].height > mouthBounds[2].height * 1.3, 'oh is taller than ou');
+  assert.ok(mouthBounds[0].height > mouthBounds[1].height * 1.15, 'aa is taller than ih');
+  assert.ok(mouthBounds[1].width > mouthBounds[2].width * 1.3, 'ih is wider than ou');
+  assert.ok(mouthBounds[4].height > mouthBounds[2].height * 1.1, 'oh is taller than ou');
   await evalJs('buddy.mouth(0,[1,0,0,0,0]);window.__advance(64)');
   assert.ok((await evalJs('buddy.picture().pose.mouth')) < .05, 'closing does not mask consonants');
   await evalJs('buddy.hush();buddy.mouth(NaN,[1,0,0,0,0]);buddy.mouth(1,[1,1,1,1,1]);buddy.voiceMood("invalid",1);buddy.laugh("yes");window.__advance(3000)');
   assert.equal(await evalJs('buddy.picture().pose.mouth'), 0, 'invalid messages are ignored');
+  // Mouth size: the voice program has already multiplied `open`; the overlay undoes it and draws smaller.
+  await evalJs('buddy.apply({voiceMouth:.5});buddy.mouth(.5,[1,0,0,0,0]);window.__advance(1000)');
+  assert.ok((await evalJs('buddy.picture().pose.mouth')) > .99, 'half a Mouth size still opens fully');
+  const half = await evalJs('buddy.picture().features.mouth');
+  assert.ok(half.bottom - half.y < .9 * mouthBounds[0].height && half.right - half.x < .95 * mouthBounds[0].width,
+    'Mouth size 50% draws a clearly smaller mouth');
+  await evalJs('buddy.apply({voiceMouth:1})');
   await load();
   await evalJs(`(${visibilityMatrix.toString()})()`);
   assert.deepEqual(await evalJs('window.__errs'), [], 'no page errors in character scenarios');
 }
+
+// Hard opening and vowel steps in every mood, measured each 16 ms frame: how far the mouth's width,
+// height and centre (relative to the glasses bridge, so head motion is not counted) jump.
+function continuity() {
+  buddy.render = () => {};
+  const steps = [[.3, 0], [1, 0], [1, 1], [1, 2], [.6, 3], [0, 3], [1, 4], [.15, 0], [0, 0], [1, 1], [0, 1], [1, 2], [0, 2]];
+  const results = {};
+  for (const mood of ['neutral', 'happy', 'hype', 'angry', 'sad', 'surprised', 'laugh']) {
+    buddy.hush(); buddy.apply({ wear: 'none', scene: 'over', mood: 'auto', sleepAfter: 0, ambient: 'rest', voiceMouth: 1 });
+    buddy.mouse(.5, .5); buddy.mouth(0, [1, 0, 0, 0, 0]); window.__advance(2000);
+    const worst = { width: 0, height: 0, centre: 0, frames: 0, headY: 0 };
+    let previous = null;
+    const frame = () => {
+      window.__advance(16);
+      const r = buddy.mouthCheck();
+      if (!r.visible) { previous = null; return; }
+      const px = v => v * innerWidth / 2, py = v => v * innerHeight / 2, m = r.mouth, b = r.guards.bridge;
+      worst.headY = Math.max(worst.headY, buddy.picture().pose.headY);
+      const now = { width: px(m.right - m.left), height: py(m.top - m.bottom),
+        x: px((m.left + m.right) / 2), y: py((m.top + m.bottom) / 2 - b.bottom) };
+      if (previous) {
+        worst.width = Math.max(worst.width, Math.abs(now.width - previous.width));
+        worst.height = Math.max(worst.height, Math.abs(now.height - previous.height));
+        worst.centre = Math.max(worst.centre, Math.abs(now.y - previous.y));
+        worst.frames++;
+      }
+      previous = now;
+    };
+    if (mood === 'laugh') buddy.laugh(true, 1); else buddy.voiceMood(mood, 1);
+    for (let i = 0; i < 12; i++) frame();
+    for (const [open, shape] of steps) {
+      buddy.mouth(open, [0, 1, 2, 3, 4].map(i => +(i === shape)));
+      for (let i = 0; i < 5; i++) frame();
+    }
+    buddy.laugh(false); buddy.voiceMood('neutral', 0);
+    for (let i = 0; i < 60; i++) frame();
+    results[mood] = worst;
+  }
+  return results;
+}
+
+// The closed voice mouth is the resting smile, and even the big mood mouths leave skin under the glasses.
+function faceRoom() {
+  buddy.render = () => {};
+  const gaps = {};
+  for (const mood of ['neutral', 'happy', 'hype', 'angry', 'sad', 'surprised', 'laugh']) {
+    buddy.hush(); buddy.apply({ wear: 'none', scene: 'over', mood: 'auto', sleepAfter: 0, ambient: 'rest' });
+    buddy.mouse(.5, .5); window.__advance(500);
+    if (mood === 'laugh') buddy.laugh(true, 1); else buddy.voiceMood(mood, 1);
+    buddy.mouth(1, [1, 0, 0, 0, 0]); window.__advance(1000);
+    gaps[mood] = buddy.mouthCheck().clearance.glasses * innerHeight / 2;
+  }
+  return gaps;
+}
+
+// Each mood must read at the level the voice usually sends. `tilt` is how far the upper lip's corners sit
+// above its middle, in the mouth's own units: positive is a smile. Idle and talking, on every frame.
+function moodShapes() {
+  buddy.render = () => {};
+  const tilt = () => buddy.mouthCheck().tilt;
+  const results = {};
+  for (const [mood, level] of [['happy', .5], ['happy', 1], ['hype', .5], ['hype', 1], ['laugh', 1],
+    ['angry', .3], ['angry', .5], ['angry', 1], ['surprised', .5], ['surprised', 1]]) {
+    buddy.hush(); buddy.apply({ wear: 'none', scene: 'over', mood: 'auto', sleepAfter: 0, ambient: 'rest', voiceMouth: 1 });
+    buddy.mouse(.5, .5); window.__advance(2000);
+    if (mood === 'laugh') buddy.laugh(true, level); else buddy.voiceMood(mood, level);
+    window.__advance(1500);
+    const { pixels: { width, height }, inside } = buddy.mouthCheck();
+    const result = { width, height, inside, idle: tilt(), highest: -9 };
+    for (const open of [.15, .5, 1, 0]) for (let shape = 0; shape < 5; shape++) {
+      buddy.mouth(open, [0, 1, 2, 3, 4].map(i => +(i === shape)));
+      for (let i = 0; i < 6; i++) {
+        window.__advance(16);
+        result.highest = Math.max(result.highest, tilt());
+      }
+    }
+    results[`${mood} ${level}`] = result;
+  }
+  return results;
+}
+
+test('browser: the mouth morphs without jumps, stays clear of the glasses and barely moves the head', { timeout: 120_000 }, async t => {
+  const temp = await mkdtemp(path.join(os.tmpdir(), 'mope-morph-'));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  const rest = "buddy.apply({scene:'over',sleepAfter:0,ambient:'rest'});buddy.blink(false);";
+  let moves, gaps, moods;
+  await runShots(temp, [
+    { name: 'smile', query: '?stream', js: rest, advance: 3000 },
+    { name: 'closed', query: '?stream', js: `${rest}buddy.mouth(0,[1,0,0,0,0]);`, advance: 3000 },
+  ], {
+    initScript: socketStub,
+    finish: async ({ evalJs }) => {
+      moves = await evalJs(`(${continuity.toString()})()`);
+      gaps = await evalJs(`(${faceRoom.toString()})()`);
+      moods = await evalJs(`(${moodShapes.toString()})()`);
+    },
+  });
+  // only the antialiased edge of the two builds of the same arc may differ
+  const same = comparePng(await readFile(path.join(temp, 'closed.png')), await readFile(path.join(temp, 'smile.png')),
+    { maxStep: 128, maxPixels: 80, maxCluster: 24 });
+  assert.ok(same.same, `the closed voice mouth is not the smile: ${describeDifference(same)}`);
+  // pixels at the test's 1100x760, where the character is about 470 px wide
+  for (const [mood, move] of Object.entries(moves)) {
+    assert.ok(move.frames > 60, `${mood}: the mouth was measured`);
+    assert.ok(move.width <= 5.5, `${mood}: width jumped ${move.width.toFixed(1)} px in a frame`);
+    assert.ok(move.height <= 8, `${mood}: height jumped ${move.height.toFixed(1)} px in a frame`);
+    assert.ok(move.centre <= 4, `${mood}: centre jumped ${move.centre.toFixed(1)} px in a frame`);
+    assert.ok(move.headY <= .1, `${mood}: the head lifted ${move.headY.toFixed(3)} in normal talk`);
+  }
+  assert.ok(moves.neutral.headY <= .07, `plain talk lifted the head ${moves.neutral.headY.toFixed(3)}`);
+  for (const [mood, gap] of Object.entries(gaps)) assert.ok(gap >= 2.4, `${mood}: only ${gap.toFixed(1)} px of skin under the glasses`);
+  const shown = n => n.toFixed(3);
+  for (const name of ['angry 0.3', 'angry 0.5', 'angry 1']) {
+    const angry = moods[name];
+    assert.ok(Math.max(angry.idle, angry.highest) <= 0, `${name}: the corners turned up (${shown(angry.idle)}, ${shown(angry.highest)})`);
+  }
+  for (const name of ['angry 0.5', 'angry 1']) assert.ok(moods[name].idle < -.03, `${name}: the corners are not down (${shown(moods[name].idle)})`);
+  for (const name of ['surprised 0.5', 'surprised 1']) {
+    const o = moods[name], ratio = o.width / o.height;
+    assert.ok(Math.max(o.idle, o.highest) < 0, `${name}: the upper line still smiles (${shown(o.idle)}, ${shown(o.highest)})`);
+    assert.ok(ratio > .8 && ratio < 1.25, `${name}: not a round o (${o.width.toFixed(1)} x ${o.height.toFixed(1)})`);
+    assert.ok(o.width < moods['happy 0.5'].width, `${name}: the o is not small`);
+  }
+  assert.ok(moods['happy 0.5'].idle > .02, 'happy keeps its smile');
+  for (const name of ['hype 1', 'laugh 1']) {
+    const big = moods[name], happy = moods['happy 1'];
+    assert.ok(big.width >= happy.width * 1.5 && big.height >= happy.height * 1.5,
+      `${name}: ${big.width.toFixed(1)} x ${big.height.toFixed(1)} is not clearly bigger than happy`);
+    assert.ok(big.inside, `${name}: neither teeth nor tongue show`);
+  }
+  assert.ok(moods['hype 0.5'].width >= moods['happy 0.5'].width * 1.5, 'hype reads as more than a smile at .5');
+});
 
 // The approved overlay is commit ad87210 in the mope repository and cc92a98 in this one. Use whichever exists here.
 async function approvedBaseline() {
@@ -341,7 +504,7 @@ test('browser: match the approved baseline; resets and expressions work', { time
   assert.deepEqual(failures, [], `voice-off pixels changed${differing.length ? ` (bytes differed first on ${differing.length} shot(s), retaken)` : ''}`);
 });
 
-test('browser: the mouth never crosses bridge, eyes or collar, and the head stays under 5 px a frame', { timeout: 180_000 }, async t => {
+test('browser: the mouth never crosses bridge, glasses, eyes or collar, and the head stays under 5 px a frame', { timeout: 180_000 }, async t => {
   const temp = await mkdtemp(path.join(os.tmpdir(), 'mope-speech-'));
   t.after(() => rm(temp, { recursive: true, force: true }));
   let results;
@@ -350,7 +513,7 @@ test('browser: the mouth never crosses bridge, eyes or collar, and the head stay
     finish: async ({ evalJs }) => { results = await evalJs(`(${speechSafety.toString()})()`); },
   });
   for (const [label, r] of Object.entries(results)) {
-    assert.equal(r.bad, 0, `${label}: the mouth crossed the bridge, eyes or collar on ${r.bad} frames`);
+    assert.equal(r.bad, 0, `${label}: the mouth crossed the glasses, eyes or collar on ${r.bad} frames`);
     assert.ok(r.worst <= r.limit, `${label}: the head moved ${r.worst.toFixed(2)} px in one frame (limit ${r.limit})`);
     assert.notEqual(r.firstVisible, null, `${label}: the mouth never showed`);
     const delay = label.startsWith('centre') ? 16 : 130;
