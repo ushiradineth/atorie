@@ -12,7 +12,7 @@ test('stream and workshop scenes render without errors and are deterministic', a
   const temp = await mkdtemp(path.join(os.tmpdir(), 'mope-overlay-test-'));
   t.after(() => rm(temp, { recursive: true, force: true }));
 
-  const specs = ['stream|?stream', 'workshop|?stream&scene=shop'];
+  const specs = ['stream|?stream', "workshop|?stream|buddy.apply({scene:'shop'})"];
   const runs = [];
   for (const name of ['first', 'second']) {
     const out = path.join(temp, name);
@@ -30,4 +30,5 @@ test('stream and workshop scenes render without errors and are deterministic', a
   for (const scene of ['stream', 'workshop']) {
     assert.deepEqual(await readFile(path.join(runs[0], `${scene}.png`)), await readFile(path.join(runs[1], `${scene}.png`)), `${scene} screenshots differ`);
   }
+  assert.notDeepEqual(await readFile(path.join(runs[0], 'stream.png')), await readFile(path.join(runs[0], 'workshop.png')), 'workshop did not render differently from stream');
 });

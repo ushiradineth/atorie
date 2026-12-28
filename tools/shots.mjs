@@ -1,7 +1,8 @@
 // Deterministic screenshots of overlay/ for regression checks. No dependencies.
 //   node tools/shots.mjs <outDir> <spec>...
-// A spec is "name|query|js", where query is e.g. "?stream&scene=over" and js runs before the
-// capture. Time and randomness are replaced with a stepped fake clock so repeated runs match.
+// A spec is "name|query|js", where query is e.g. "?stream" and js can apply page settings such as
+// buddy.apply({scene:'shop'}) before capture. Time and randomness are replaced with a stepped fake
+// clock so repeated runs match.
 import http from 'node:http';
 import { readFile, mkdir, writeFile, mkdtemp, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
