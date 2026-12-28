@@ -411,7 +411,7 @@ fn build_capture(
     let stream_config = config.config();
     let callback_signal = Arc::clone(&signal);
     let on_error = move |error: cpal::Error| {
-        let action = callback_code(error.kind());
+        let action = error_signal(&error);
         if action != 0 {
             signal.store(action, Ordering::Release);
         }
@@ -558,7 +558,8 @@ impl Pipeline {
                 SAMPLE_RATE as f64 / input_rate as f64,
                 1.0,
                 &SincInterpolationParameters {
-                    sinc_len: 32,
+                    // 128 taps: at 48 kHz, 6 kHz passes and 10 kHz is removed before it can fold into 6 kHz.
+                    sinc_len: 128,
                     f_cutoff: Some(0.95),
                     interpolation: SincInterpolationType::Cubic,
                     oversampling_factor: 128,
@@ -739,8 +740,27 @@ fn decode_sample(raw: u64, format: cpal::SampleFormat) -> f32 {
     }
 }
 
+/// E_ACCESSDENIED (0x80070005). cpal 0.18.2's WASAPI backend has no access-denied kind: it
+/// reports this HRESULT as `BackendError`, and the text keeps it as "(os error N)" from
+/// `io::Error::from_raw_os_error` (windows-result 0.4.1). We match the code, not the localized
+/// words. Found by reading cpal and windows-result source; NOT run on real Windows hardware.
+const ACCESS_DENIED_CODE: &str = "(os error -2147024891)";
+
+/// The fault or callback signal for a cpal error. Allocates nothing, so it is safe in the
+/// stream error callback.
+fn is_access_denied(error: &cpal::Error) -> bool {
+    error.kind() == cpal::ErrorKind::BackendError
+        && error
+            .message()
+            .is_some_and(|message| message.contains(ACCESS_DENIED_CODE))
+}
+
 fn map_fault(error: cpal::Error) -> Fault {
-    fault_for_kind(error.kind())
+    if is_access_denied(&error) {
+        Fault::Denied
+    } else {
+        fault_for_kind(error.kind())
+    }
 }
 fn fault_for_kind(kind: cpal::ErrorKind) -> Fault {
     match kind {
@@ -749,6 +769,13 @@ fn fault_for_kind(kind: cpal::ErrorKind) -> Fault {
         cpal::ErrorKind::DeviceNotAvailable | cpal::ErrorKind::StreamInvalidated => Fault::Lost,
         _ => Fault::Lost,
     }
+}
+
+fn error_signal(error: &cpal::Error) -> u8 {
+    if is_access_denied(error) {
+        return SIGNAL_DENIED;
+    }
+    callback_code(error.kind())
 }
 
 fn callback_code(kind: cpal::ErrorKind) -> u8 {
@@ -1209,7 +1236,67 @@ mod tests {
                 .map(|(index, _)| index)
                 .unwrap();
             // The sinc filter delays an impulse by a few output samples at most.
-            assert!(peak <= 8, "impulse delay at {rate}Hz was {peak} samples");
+            // The 128-tap filter delays an impulse by up to about 64 input samples.
+            assert!(peak <= 24, "impulse delay at {rate}Hz was {peak} samples");
+        }
+    }
+
+    #[test]
+    fn resampler_keeps_speech_band_and_rejects_aliasing() {
+        // 10 kHz is above the 8 kHz output Nyquist: without a steep filter it folds into 6 kHz.
+        for rate in [44_100usize, 48_000] {
+            let reference = 0.5 / 2f32.sqrt();
+            let six = 20.0 * (tone_rms(rate, 6_000.0) / reference).log10();
+            let ten = 20.0 * (tone_rms(rate, 10_000.0) / reference).log10();
+            assert!(six.abs() <= 1.0, "6 kHz at {rate}Hz changed by {six:.2} dB");
+            assert!(ten <= -40.0, "10 kHz at {rate}Hz only {ten:.1} dB down");
+        }
+    }
+
+    /// RMS of the resampled output for a 0.5-amplitude sine, skipping the filter start-up and tail.
+    fn tone_rms(rate: usize, hz: f32) -> f32 {
+        let (tx, rx) = mpsc::sync_channel(4096);
+        let mut pipeline = Pipeline::new(rate, 0).unwrap();
+        let input: Vec<f32> = (0..rate)
+            .map(|n| 0.5 * (std::f32::consts::TAU * hz * n as f32 / rate as f32).sin())
+            .collect();
+        pipeline.push_mono(&input, input.len(), &tx);
+        pipeline.finish(&tx);
+        let out: Vec<f32> = rx
+            .try_iter()
+            .flat_map(|event| match event {
+                Event::Block(block) => block.samples.to_vec(),
+                _ => Vec::new(),
+            })
+            .collect();
+        let body = &out[2_000..out.len() - 2_000];
+        (body.iter().map(|x| x * x).sum::<f32>() / body.len() as f32).sqrt()
+    }
+
+    #[test]
+    fn access_denied_maps_to_denied_and_other_backend_errors_stay_lost() {
+        let denied = || {
+            cpal::Error::with_message(
+                cpal::ErrorKind::BackendError,
+                "Failed to start stream: Access is denied. (os error -2147024891)",
+            )
+        };
+        assert_eq!(map_fault(denied()), Fault::Denied);
+        assert_eq!(error_signal(&denied()), SIGNAL_DENIED);
+        // A localized message with the same code still matches: the code is what we check.
+        let localized = cpal::Error::with_message(
+            cpal::ErrorKind::BackendError,
+            "Zugriff verweigert (os error -2147024891)",
+        );
+        assert_eq!(map_fault(localized), Fault::Denied);
+        for message in [
+            "Failed to start stream: The device is not ready. (os error -2147024890)",
+            "IAudioClock::GetFrequency returned zero",
+            "Failed to convert device ID to string",
+        ] {
+            let other = || cpal::Error::with_message(cpal::ErrorKind::BackendError, message);
+            assert_eq!(map_fault(other()), Fault::Lost, "{message}");
+            assert_eq!(error_signal(&other()), SIGNAL_UNAVAILABLE, "{message}");
         }
     }
 
