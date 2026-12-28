@@ -12,11 +12,27 @@ cleanup() {
 
 stop_children() {
   trap - INT TERM
+  children="$children $(jobs -pr)"
   for pid in $children; do
-    kill "$pid" 2>/dev/null || :
+    kill -TERM -- "-$pid" 2>/dev/null || :
   done
   for pid in $children; do
     wait "$pid" 2>/dev/null || :
+  done
+  for pid in $children; do
+    attempts=0
+    while kill -0 -- "-$pid" 2>/dev/null && [ "$attempts" -lt 30 ]; do
+      attempts=$((attempts + 1))
+      sleep 0.1
+    done
+    if kill -0 -- "-$pid" 2>/dev/null; then
+      kill -KILL -- "-$pid" 2>/dev/null || :
+      attempts=0
+      while kill -0 -- "-$pid" 2>/dev/null && [ "$attempts" -lt 30 ]; do
+        attempts=$((attempts + 1))
+        sleep 0.1
+      done
+    fi
   done
   cleanup
   exit 130
@@ -74,6 +90,7 @@ check_node() {
   node --test tests/*.test.mjs
 }
 
+set -m
 run_part format check_format &
 children="$children $!"
 run_part rust check_rust &
@@ -82,6 +99,7 @@ run_part windows check_windows &
 children="$children $!"
 run_part node check_node &
 children="$children $!"
+set +m
 
 failed=0
 for pid in $children; do
