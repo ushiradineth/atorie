@@ -7,6 +7,7 @@
 <style>
 :root{color-scheme:dark;--bg:#1d1b2a;--panel:#27243a;--ink:#f1edff;--dim:#a79fc4;--hot:#ffb84d;--line:#3a3555;--bad:#ff9b8a}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 html,body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif}
 main{padding:10px 12px 24px;max-width:320px;margin:0 auto}
 header{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:2px}
@@ -22,8 +23,11 @@ h3{font-size:13px;margin:10px 0 4px;font-weight:600}
 .head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .row{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:32px;margin:3px 0}
 .row > span:first-child{white-space:nowrap}
+.row.end{justify-content:flex-end}
 .inline{display:flex;align-items:center;gap:6px}
 .inline small{color:var(--dim)}
+.hint{margin:2px 0 6px;font-size:12px;color:var(--dim)}
+.fault{margin:6px 0;padding:6px 8px;border:1px solid var(--bad);border-radius:6px;color:var(--bad);font-size:12px}
 select,input[type=number],input[type=text]{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:6px;min-height:32px;padding:4px 6px;font:inherit;min-width:0}
 select{max-width:60%}
 input[type=number]{width:70px}
@@ -32,11 +36,12 @@ input[type=range]{flex:1;min-width:0;accent-color:var(--hot)}
 input[type=checkbox]{width:18px;height:18px;accent-color:var(--hot)}
 input[type=color]{width:44px;height:28px;padding:0;border:1px solid var(--line);border-radius:6px;background:none;cursor:pointer}
 .val{min-width:42px;text-align:right;color:var(--dim);font-variant-numeric:tabular-nums}
+.now{color:var(--ink);text-align:right;min-width:0}
 button{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:6px;min-height:32px;padding:4px 10px;cursor:pointer}
 button:hover:not(:disabled){border-color:var(--hot)}
 button.quiet{border-color:transparent;background:none;color:var(--dim);padding:2px 6px;min-height:28px}
 button.quiet:hover:not(:disabled){color:var(--ink)}
-button:disabled,input:disabled{opacity:.45;cursor:not-allowed}
+button:disabled,input:disabled,select:disabled{opacity:.45;cursor:not-allowed}
 :focus-visible{outline:2px solid var(--hot);outline-offset:1px}
 .buttons{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .props{display:grid;grid-template-columns:1fr 1fr;gap:2px 12px;margin-top:4px}
@@ -44,6 +49,27 @@ button:disabled,input:disabled{opacity:.45;cursor:not-allowed}
 #url-box{width:100%;margin-top:8px}
 #preview{margin-top:8px}
 #preview iframe{display:block;width:100%;height:240px;border:1px solid var(--line);border-radius:8px;background:repeating-conic-gradient(#2c2846 0 25%,#1d1b2a 0 50%) 0 0/16px 16px}
+
+/* voice */
+.meter{position:relative;height:14px;margin:4px 0 2px;border:1px solid var(--line);border-radius:6px;background:var(--panel);overflow:hidden}
+.meter i{position:absolute;left:0;top:0;bottom:0;width:0;background:var(--dim)}
+.meter.speech i{background:var(--hot)}
+.meter b{position:absolute;top:-2px;bottom:-2px;width:2px;margin-left:-1px;background:var(--ink)}
+.strength{height:6px;margin:4px 0 8px;border:1px solid var(--line);border-radius:3px;background:var(--panel);overflow:hidden}
+.strength i{display:block;height:100%;width:0;background:var(--hot)}
+details.fold{border-top:1px solid var(--line);margin-top:8px;padding-top:6px}
+details.fold summary{cursor:pointer;list-style:none;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);font-weight:600;padding:4px 0;min-height:28px}
+details.fold summary::-webkit-details-marker{display:none}
+details.fold summary::before{content:"\25B8";display:inline-block;width:1.2em}
+details.fold[open] summary::before{content:"\25BE"}
+details.fold summary:hover{color:var(--ink)}
+.steps{margin:4px 0 6px;padding:0;list-style:none;font-size:13px}
+.steps li{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:3px 0;color:var(--dim)}
+.steps li > span:first-child{min-width:0}
+.steps li.done{color:var(--ink)}
+.steps li.now{color:var(--hot);font-weight:600}
+.steps li.done > span:first-child::before{content:"\2713\0020"}
+.steps li > span:last-child{white-space:nowrap;font-variant-numeric:tabular-nums}
 </style>
 </head>
 <body>
@@ -56,6 +82,53 @@ button:disabled,input:disabled{opacity:.45;cursor:not-allowed}
   <label class="row"><span>Keyboard</span><input type="checkbox" role="switch" id="track-kb"></label>
   <label class="row"><span>Mouse</span><input type="checkbox" role="switch" id="track-mouse"></label>
   <p id="hotkey" class="note" hidden>Stop shortcut Ctrl+Alt+F9 is unavailable.</p>
+</section>
+
+<section aria-labelledby="h-voice">
+  <h2 id="h-voice">Voice</h2>
+  <label class="row"><span>Voice</span><input type="checkbox" role="switch" id="voice-on"></label>
+  <p class="hint" id="voice-state" role="status">Not connected.</p>
+  <p id="voice-fault" class="fault" hidden></p>
+  <p id="voice-mode" class="hint" hidden>Basic mode: only calm and excited. For more moods, unzip sensevoice-small.int8.onnx from the voice pack into the folder with mope-voice.exe, then turn voice off and on.</p>
+
+  <label class="row"><span>Microphone</span><select id="mic" aria-label="Microphone"></select></label>
+  <p class="hint">Speakers can trigger the mouth too. Headphones avoid that.</p>
+  <div class="row end"><button class="quiet" id="mic-refresh" type="button">Refresh microphones</button></div>
+
+  <div class="row"><span>Level</span><output class="val" id="meter-db" for="gate">Not connected</output></div>
+  <div class="meter" id="meter"><i id="meter-fill"></i><b id="meter-gate" aria-hidden="true"></b></div>
+  <label class="row"><span>Noise gate</span><input type="range" id="gate" min="-70" max="-20" step="1" aria-describedby="gate-hint"><output class="val" id="gate-out"></output></label>
+  <p class="hint" id="gate-hint">Quieter than the gate, the mouth stays shut.</p>
+
+  <div class="row"><span>Mood now</span><output class="now" id="now-mood">Not connected</output></div>
+  <div class="strength" aria-hidden="true"><i id="now-fill"></i></div>
+
+  <label class="row"><span>Mouth size</span><input type="range" id="mouth" min="30" max="200" step="5"><output class="val" id="mouth-out"></output></label>
+  <label class="row"><span>Voice sets mood</span><input type="checkbox" role="switch" id="voice-mood"></label>
+
+  <details class="fold" id="tuning">
+    <summary>Tuning</summary>
+    <label class="row"><span>Sensitivity</span><input type="range" id="voice-sense" min="0.5" max="2" step="0.1"><output class="val" id="voice-sense-out"></output></label>
+    <label class="row"><span>Hold</span><input type="range" id="voice-hold" min="1" max="20" step="1" aria-describedby="hold-hint"><output class="val" id="voice-hold-out"></output></label>
+    <p class="hint" id="hold-hint">How long a mood stays before another can replace it.</p>
+    <h3>Moods from voice</h3>
+    <label class="row"><span>Happy</span><input type="checkbox" role="switch" id="allow-happy"></label>
+    <label class="row"><span>Hype</span><input type="checkbox" role="switch" id="allow-hype"></label>
+    <label class="row"><span>Angry</span><input type="checkbox" role="switch" id="allow-angry"></label>
+    <label class="row"><span>Sad</span><input type="checkbox" role="switch" id="allow-sad"></label>
+    <label class="row"><span>Surprised</span><input type="checkbox" role="switch" id="allow-surprised"></label>
+    <label class="row"><span>Laughter</span><input type="checkbox" role="switch" id="allow-laugh"></label>
+    <p class="hint" id="basic-note" hidden>Happy, angry, sad, surprised and laughter need the voice pack. Basic mode only has hype.</p>
+  </details>
+
+  <details class="fold" id="calibration">
+    <summary>Calibration</summary>
+    <p class="hint">About 25 seconds. Mope learns your room's noise and your voice. Voice must be on. Each step lasts its full time: keep making the sound until the timer ends. A quick word fails the step.</p>
+    <ol class="steps" id="calib-steps"></ol>
+    <p class="hint" id="calib-note" role="status"></p>
+    <div class="buttons"><button id="calib-start" type="button">Start</button><button id="calib-cancel" type="button">Cancel</button><button id="calib-reset" type="button">Reset calibration</button></div>
+    <p class="hint" id="calib-saved"></p>
+  </details>
 </section>
 
 <section aria-labelledby="h-look">
@@ -105,17 +178,48 @@ button:disabled,input:disabled{opacity:.45;cursor:not-allowed}
 const O = window.MOPE_OPTIONS;
 const LABEL = {
   wear: { shu: 'You', none: 'Just hair', hoodie: 'Hoodie', beanie: 'Beanie', nightcap: 'Nightcap', headset: 'Headset', aviator: 'Aviator', catcap: 'Cat cap', lantern: 'Lantern hat' },
-  mood: { auto: 'Auto', sad: 'Gloomy', hype: 'Hype', sleep: 'Sleepy' },
+  mood: { auto: 'Auto', neutral: 'Neutral', happy: 'Happy', angry: 'Angry', surprised: 'Surprised', sad: 'Gloomy', hype: 'Hype', sleep: 'Sleepy' },
   ambient: { rest: 'Rest', pretend: 'Type for me' },
   show: { cat: 'Cat', coffee: 'Coffee', lamp: 'Lamp', table: 'Table', mouse: 'Mouse', kb: 'Keyboard' },
   color: { skin: 'Skin', hair: 'Hair', sweater: 'Sweater', glasses: 'Glasses', keyboard: 'Keyboard', keys: 'Keys', keyGlow: 'Key glow', mouse: 'Mouse', pad: 'Mouse pad', cat: 'Cat', collar: 'Cat collar', catEyes: 'Cat eyes', mug: 'Mug', desk: 'Desk' },
   part: { main: 'Main', trim: 'Trim' },
 };
+// the mood names the voice reports, and the switches that allow each one
+const VOICE_MOOD = { neutral: 'Neutral', happy: 'Happy', hype: 'Hype', angry: 'Angry', sad: 'Sad', surprised: 'Surprised' };
+const ALLOW = ['happy', 'hype', 'angry', 'sad', 'surprised', 'laugh'];
+const BASIC_ONLY_HYPE = ['happy', 'angry', 'sad', 'surprised', 'laugh']; // basic mode never sends these
+// what to do for each fault code; `none` shows nothing
+// source faults: the child stays up but sends no audio, so the level and the mouth stop
+const SOURCE_FAULTS = ['no_mic', 'lost', 'busy', 'denied'];
+const FAULT_TEXT = {
+  no_mic: 'No microphone was found. Plug one in or pick another in the Microphone list below. Mope keeps looking while voice is on.',
+  lost: 'The microphone stopped or was unplugged. Mope keeps trying while voice is on. Check the cable, or pick the microphone again in the list below.',
+  busy: 'Another program has the microphone in exclusive mode. Close it, or turn off exclusive mode for this microphone in Windows sound settings.',
+  denied: 'Windows will not give Mope the microphone. Allow desktop apps under Settings > Privacy & security > Microphone. Mope keeps trying while voice is on.',
+  silent: 'The microphone is open but no sound comes in. Check it is not muted and that it is the one picked in the list below.',
+  model_bad: 'The voice pack could not be read, so Mope uses basic mode. Put a good copy of sensevoice-small.int8.onnx next to mope-voice.exe, or delete it.',
+};
+// calibration steps in the order the app runs them (section 2 of the voice plan)
+const CALIB = [
+  ['quiet', 'Stay silent'],
+  ['talk', 'Talk normally'],
+  // a vowel step is held for its whole length, so the word is the place to hold it
+  ['aa', 'Hold the vowel in \u201cfather\u201d'],
+  ['ih', 'Hold the vowel in \u201csee\u201d'],
+  ['ou', 'Hold the vowel in \u201cfood\u201d'],
+  ['ee', 'Hold the vowel in \u201cbed\u201d'],
+  ['oh', 'Hold the vowel in \u201cgo\u201d'],
+];
 const token = new URLSearchParams(location.search).get('token') || '';
 const $ = id => document.getElementById(id);
 const pickers = {}; // colour key to its <input type=color>
 let config = null, outfitShown = null, ws = null, wait = 500, statusTimer = 0;
 let tracking = { kb: false, mouse: false };
+let linkUp = false;
+// Voice shows the server's state only. A click is sent, and the switch moves when the server answers.
+const voice = { on: false, pending: false, mode: null, fault: 'none', mood: null, laugh: false, meter: null,
+  calib: null, saving: false, cancelling: false, calibEnd: '', calibWeak: false, saved: false, mics: [], selected: 'default', micsLoaded: false };
+let calibQuiet = 0;
 // the switches show the server's state; a change is only shown once the server agrees
 function showSwitches() { $('track-kb').checked = tracking.kb; $('track-mouse').checked = tracking.mouse; }
 function sendTrack() { send({ t: 'track', kb: $('track-kb').checked, mouse: $('track-mouse').checked }); }
@@ -136,7 +240,7 @@ function send(msg) { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.st
 let pending = null, timer = 0;
 function merge(a, b) {
   const out = { ...(a || {}) };
-  for (const k in b) out[k] = (k === 'show' || k === 'colors') ? { ...(out[k] || {}), ...b[k] } : b[k];
+  for (const k in b) out[k] = (k === 'show' || k === 'colors' || k === 'voiceAllow') ? { ...(out[k] || {}), ...b[k] } : b[k];
   return out;
 }
 function change(part) { pending = merge(pending, part); clearTimeout(timer); timer = setTimeout(flush, 120); }
@@ -150,21 +254,57 @@ function flush() {
 
 function connect() {
   ws = new WebSocket(`ws://${location.host}/ws?token=${encodeURIComponent(token)}&role=panel`);
-  ws.onopen = () => { wait = 500; setLink(true); };
+  ws.onopen = () => { wait = 500; setLink(true); send({ t: 'mics' }); };
   ws.onclose = () => { setLink(false); setTimeout(connect, wait); wait = Math.min(5000, wait * 2); };
   ws.onmessage = e => {
     let m;
     try { m = JSON.parse(e.data); } catch (_) { return; }
     if (m.t === 'config') { const { t, ...c } = m; config = c; render(); }
-    else if (m.t === 'state') { tracking = { kb: !!m.kb, mouse: !!m.mouse }; showSwitches(); }
+    else if (m.t === 'state') { tracking = { kb: !!m.kb, mouse: !!m.mouse }; showSwitches(); onVoiceState(!!m.voice); }
     else if (m.t === 'presets') renderPresets(m.names);
     else if (m.t === 'hotkey') $('hotkey').hidden = m.ok !== false;
-    else if (m.t === 'error') { say(m.message, true); showSwitches(); }
+    else if (m.t === 'mood') onMood(m);
+    else if (m.t === 'laugh') { voice.laugh = !!m.on; renderNow(); }
+    else if (m.t === 'meter') { voice.meter = m; renderMeter(); }
+    else if (m.t === 'calib') onCalib(m);
+    else if (m.t === 'fault') {
+      voice.fault = m.code;
+      if (SOURCE_FAULTS.includes(m.code)) {
+        voice.meter = null; // no level arrives during a source fault, so none is shown
+        endCalib('fault');
+      }
+      renderFault();
+      renderMeter();
+    }
+    else if (m.t === 'ready') { voice.mode = m.emotion; renderVoice(); }
+    else if (m.t === 'mics') onMics(m);
+    else if (m.t === 'voiceprofile') {
+      voice.saved = !!m.saved;
+      // a reset (from this panel or another) makes an old "saved" note untrue
+      if (!voice.saved && voice.calibEnd.startsWith('Calibration saved')) voice.calibEnd = '';
+      renderCalib();
+    }
+    else if (m.t === 'error') {
+      say(m.message, true);
+      voice.pending = false;
+      showSwitches();
+      if (config) render();
+      renderVoice();
+    }
   };
 }
 function setLink(up) {
+  linkUp = up;
   $('link').textContent = up ? 'Connected' : 'Not connected';
   $('link').classList.toggle('off', !up);
+  if (!up) {
+    // the server's state is unknown until it reconnects; the overlay does the same reset itself
+    voice.on = false; voice.pending = false; voice.mode = null; voice.mood = null; voice.laugh = false;
+    voice.meter = null; endCalib('stopped');
+  }
+  renderVoice();
+  renderMeter();
+  renderNow();
 }
 
 // ---- controls, built once
@@ -199,6 +339,56 @@ $('sleep').onchange = e => {
   if (Number.isInteger(v) && v >= 0 && v <= 600) change({ sleepAfter: v });
   else say('Sleep after must be 0 to 600 seconds.', true);
 };
+
+// ---- voice controls
+$('voice-on').onchange = () => {
+  send({ t: 'voice', on: $('voice-on').checked });
+  voice.pending = true;
+  renderVoice(); // the switch goes back to the server's state until it answers
+};
+$('mic').onchange = () => {
+  send({ t: 'mic', id: $('mic').value });
+  renderMics(); // shows the chosen microphone once the server confirms it
+};
+$('mic-refresh').onclick = () => send({ t: 'mics' });
+$('gate').oninput = e => {
+  $('gate-out').textContent = `${e.target.value} dB`;
+  renderMeter();
+  change({ voiceGate: Number(e.target.value) });
+};
+$('mouth').oninput = e => {
+  const pct = Math.round(Number(e.target.value));
+  $('mouth-out').textContent = `${pct}%`;
+  change({ voiceMouth: pct / 100 });
+};
+$('voice-mood').onchange = () => change({ voiceMood: $('voice-mood').checked ? 1 : 0 });
+$('voice-sense').oninput = e => {
+  const v = Math.round(Number(e.target.value) * 10) / 10;
+  $('voice-sense-out').textContent = `${v.toFixed(1)}×`;
+  change({ voiceSense: v });
+};
+$('voice-hold').oninput = e => {
+  const v = Math.round(Number(e.target.value));
+  $('voice-hold-out').textContent = `${v} s`;
+  change({ voiceHold: v });
+};
+for (const k of ALLOW) {
+  $(`allow-${k}`).onchange = () => change({ voiceAllow: { [k]: $(`allow-${k}`).checked ? 1 : 0 } });
+}
+$('calib-start').onclick = () => {
+  if (!voice.on) return say('Turn voice on before calibrating.', true);
+  voice.calibEnd = '';
+  voice.cancelling = false;
+  send({ t: 'calibrate', op: 'start' });
+};
+$('calib-cancel').onclick = () => {
+  // a cancel sends no final step, so the page waits for the steps to stop
+  send({ t: 'calibrate', op: 'cancel' });
+  voice.cancelling = true;
+  renderCalib();
+  quietSoon();
+};
+$('calib-reset').onclick = () => send({ t: 'calibrate', op: 'reset' });
 
 function colourRow(key, label) {
   const row = document.createElement('div');
@@ -287,6 +477,201 @@ $('preview-toggle').onclick = () => {
   btn.setAttribute('aria-expanded', 'true');
 };
 
+// ---- voice: state from the server
+function onVoiceState(on) {
+  voice.on = on;
+  voice.pending = false;
+  if (!on) {
+    voice.mode = null;
+    voice.mood = null;
+    voice.laugh = false;
+    voice.meter = null;
+    endCalib('stopped');
+  }
+  renderVoice();
+  renderMeter();
+  renderNow();
+}
+function onMood(m) {
+  voice.mood = m;
+  renderNow();
+}
+function onMics(m) {
+  voice.mics = Array.isArray(m.list) ? m.list : [];
+  voice.selected = typeof m.selected === 'string' ? m.selected : 'default';
+  voice.micsLoaded = true;
+  renderMics();
+}
+function onCalib(m) {
+  if (m.step === 'done' || m.step === 'failed') {
+    clearTimeout(calibQuiet);
+    voice.calib = null;
+    voice.saving = false;
+    voice.cancelling = false;
+    voice.calibWeak = false;
+    voice.calibEnd = m.step === 'done'
+      ? 'Calibration saved. Mope uses it now.'
+      : 'Calibration failed. Your old calibration is kept. Check that the microphone above is the right one, then try again.';
+  } else if (!voice.cancelling) {
+    // a progress step means the run is still going, so it is not saving (a second panel may have restarted it)
+    voice.saving = false;
+    voice.calib = m;
+    voice.calibWeak = m.ok === false;
+    if (m.step === 'oh' && Number(m.left) <= 0) startSaving();
+    else quietSoon();
+  } else {
+    quietSoon(); // a cancelled run may still send a few steps before it stops
+  }
+  renderCalib();
+}
+// calibration steps arrive five times a second. When they stop after the last step, the profile is
+// being fitted: the child sends nothing until done or failed, so that gap is "saving", not "stopped".
+function quietSoon() {
+  clearTimeout(calibQuiet);
+  calibQuiet = setTimeout(() => {
+    if (voice.calib && voice.calib.step === 'oh' && !voice.cancelling) startSaving();
+    else endCalib(voice.cancelling ? 'cancelled' : 'stopped');
+  }, 1500);
+}
+function startSaving() {
+  clearTimeout(calibQuiet);
+  voice.calib = null;
+  voice.saving = true;
+  renderCalib();
+}
+// reason: 'cancelled', 'fault' (a source fault stops calibration), or 'stopped' (anything else)
+function endCalib(reason) {
+  clearTimeout(calibQuiet);
+  if (!voice.calib && !voice.cancelling && !voice.saving) return;
+  voice.calib = null;
+  voice.saving = false;
+  voice.cancelling = false;
+  voice.calibWeak = false;
+  voice.calibEnd = reason === 'cancelled'
+    ? 'Cancelled. Your saved calibration is unchanged.'
+    : reason === 'fault'
+      ? 'Stopped because the microphone had a problem. Your saved calibration is unchanged.'
+      : 'Stopped before it finished. Your saved calibration is unchanged.';
+  renderCalib();
+}
+
+// ---- voice: drawing
+function voiceText() {
+  if (!linkUp) return 'Not connected.';
+  if (voice.pending) return voice.on ? 'Turning off\u2026' : 'Turning on\u2026';
+  if (!voice.on) return 'Off. The microphone is not in use.';
+  if (!voice.mode) return 'On. Starting\u2026';
+  return voice.mode === 'model' ? 'On. Using the emotion model.' : 'On. Using basic mode.';
+}
+function renderVoice() {
+  const sw = $('voice-on');
+  sw.checked = voice.on;
+  sw.disabled = !linkUp;
+  $('voice-state').textContent = voiceText();
+  $('voice-mode').hidden = !(linkUp && voice.on && voice.mode === 'basic');
+  $('mic').disabled = !linkUp;
+  $('mic-refresh').disabled = !linkUp;
+  renderFault();
+  renderBasic();
+  renderCalib();
+  renderNow();
+  renderMeter();
+}
+// "default" is a choice of its own (follow the system default); the listed items are real devices
+function renderMics() {
+  const sel = $('mic');
+  const list = [new Option('System default', 'default')];
+  for (const m of voice.mics) list.push(new Option(m.name + (m.default ? ' (current default)' : ''), m.id));
+  if (voice.selected !== 'default' && !voice.mics.some(m => m.id === voice.selected)) {
+    list.push(new Option('Selected microphone (not listed)', voice.selected));
+  }
+  sel.replaceChildren(...list);
+  sel.value = voice.selected;
+}
+function renderFault() {
+  const text = FAULT_TEXT[voice.fault] || '';
+  const el = $('voice-fault');
+  el.textContent = text;
+  el.hidden = !text;
+}
+// basic mode cannot send these moods, so their switches say why they are off
+function renderBasic() {
+  const basic = linkUp && voice.mode === 'basic';
+  for (const k of ALLOW) {
+    const box = $(`allow-${k}`);
+    box.checked = config ? config.voiceAllow[k] === 1 : true;
+    box.disabled = !linkUp || (basic && BASIC_ONLY_HYPE.includes(k));
+  }
+  $('basic-note').hidden = !basic;
+}
+function renderNow() {
+  const el = $('now-mood'), fill = $('now-fill');
+  if (!linkUp) { el.textContent = 'Not connected'; fill.style.width = '0'; return; }
+  if (!voice.on) { el.textContent = 'Voice is off'; fill.style.width = '0'; return; }
+  if (!voice.mood) { el.textContent = 'Waiting\u2026'; fill.style.width = '0'; return; }
+  const level = Math.max(0, Math.min(1, Number(voice.mood.level) || 0));
+  const name = VOICE_MOOD[voice.mood.mood] || voice.mood.mood;
+  const percent = level > 0 ? ` ${Math.round(level * 100)}%` : '';
+  el.textContent = `${name}${percent}${voice.laugh ? ', laughing' : ''}`;
+  fill.style.width = `${Math.round(level * 100)}%`;
+}
+// the meter shows -80 dB (left) to 0 dB (right); quieter sound sits at the left edge
+const meterPos = db => `${Math.round(Math.max(0, Math.min(1, (db + 80) / 80)) * 1000) / 10}%`;
+function renderMeter() {
+  const meter = $('meter'), out = $('meter-db'), fill = $('meter-fill');
+  $('meter-gate').style.left = meterPos(Number($('gate').value));
+  const m = voice.meter;
+  meter.classList.toggle('speech', !!(linkUp && voice.on && m && m.speech));
+  if (!linkUp) { out.textContent = 'Not connected'; fill.style.width = '0'; return; }
+  if (!voice.on) { out.textContent = 'Voice is off'; fill.style.width = '0'; return; }
+  if (!m) {
+    out.textContent = SOURCE_FAULTS.includes(voice.fault) ? 'No signal' : 'Listening\u2026';
+    fill.style.width = '0';
+    return;
+  }
+  fill.style.width = meterPos(m.db);
+  out.textContent = `${Math.round(m.db)} dB${m.speech ? ', speech' : ''}`;
+}
+// what to change, per step. The step restarts at full length, so the message says so.
+function weakText(step) {
+  if (step === 'quiet') return 'Too much sound during the quiet step. Stay silent. This step repeats from the start.';
+  if (step === 'talk') return 'Not enough speech during the talk step, so it repeats from the start. Keep talking until the time runs out.';
+  return 'Not enough sound on this vowel, so it repeats from the start. Keep holding the vowel sound until the time runs out.';
+}
+function renderCalib() {
+  const list = $('calib-steps');
+  if (!list.childElementCount) {
+    CALIB.forEach(([key, text], i) => {
+      const li = document.createElement('li');
+      li.dataset.key = key;
+      const label = document.createElement('span');
+      label.textContent = `${i + 1}. ${text}`;
+      const time = document.createElement('span');
+      li.append(label, time);
+      list.append(li);
+    });
+  }
+  const running = voice.calib && !voice.cancelling ? voice.calib : null;
+  const current = running ? CALIB.findIndex(([key]) => key === running.step) : -1;
+  const saving = voice.saving && !voice.cancelling;
+  [...list.children].forEach((li, i) => {
+    const now = i === current;
+    li.classList.toggle('now', now);
+    li.classList.toggle('done', saving || current > i);
+    li.lastChild.textContent = now ? `${Math.max(0, Number(running.left) || 0).toFixed(1)} s left` : '';
+  });
+  const note = $('calib-note');
+  if (voice.cancelling) note.textContent = 'Cancelling\u2026';
+  else if (voice.saving) note.textContent = 'Saving. All steps are done and the profile is being fitted. This can take a while.';
+  else if (voice.calib) note.textContent = voice.calibWeak ? weakText(voice.calib.step) : '';
+  else note.textContent = voice.calibEnd;
+  const busy = !!voice.calib || voice.saving || voice.cancelling;
+  $('calib-start').disabled = !linkUp || !voice.on || busy;
+  $('calib-cancel').disabled = !linkUp || !busy || voice.cancelling;
+  $('calib-reset').disabled = !linkUp || !voice.saved || busy;
+  $('calib-saved').textContent = voice.saved ? 'A calibration is saved and in use.' : 'No calibration saved. Mope uses the default settings.';
+}
+
 // ---- render the server's config; controls being edited keep their value
 function set(el, value) { if (document.activeElement !== el) el.value = value; }
 function render() {
@@ -300,6 +685,15 @@ function render() {
   set($('sleep'), c.sleepAfter);
   set($('sens'), c.sensitivity);
   $('sens-out').textContent = `${c.sensitivity.toFixed(1)}×`;
+  set($('gate'), c.voiceGate);
+  $('gate-out').textContent = `${c.voiceGate} dB`;
+  set($('mouth'), Math.round(c.voiceMouth * 100));
+  $('mouth-out').textContent = `${Math.round(c.voiceMouth * 100)}%`;
+  $('voice-mood').checked = c.voiceMood === 1;
+  set($('voice-sense'), c.voiceSense);
+  $('voice-sense-out').textContent = `${c.voiceSense.toFixed(1)}×`;
+  set($('voice-hold'), c.voiceHold);
+  $('voice-hold-out').textContent = `${c.voiceHold} s`;
   for (const k of Object.keys(LABEL.show)) {
     const box = $(`show-${k}`);
     if (document.activeElement !== box) box.checked = c.show[k] === 1;
@@ -312,6 +706,8 @@ function render() {
     reset.disabled = override === undefined;
   }
   $('reset-all').disabled = Object.keys(c.colors).length === 0;
+  renderBasic();
+  renderMeter();
 }
 function renderOutfitColours(wear) {
   if (outfitShown === wear) return;
@@ -334,6 +730,10 @@ function renderOutfitColours(wear) {
   }
 }
 
+renderVoice();
+renderMics();
+renderMeter();
+renderNow();
 connect();
 })();
 </script>
