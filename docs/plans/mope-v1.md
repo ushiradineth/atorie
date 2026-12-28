@@ -1,6 +1,6 @@
 # Mope v1 implementation plan
 
-Status: units 1 and 2 done; 3 and 4 tested on Windows except the items listed; voice work follows docs/plans/voice.md.
+Status: units 1 and 2 done; 3 and 4 tested on Windows except the items listed; 5 partly tested on Windows. Voice work follows docs/plans/voice.md, and its Windows results are in docs/windows-checklist.md.
 
 Goal: Mope runs in OBS on Windows, everything about him can be changed from a panel inside OBS, and
 keyboard/mouse tracking can be completely absent while an anti-cheat game runs.
@@ -324,6 +324,8 @@ scene decoration colours, macOS and Linux input.
     - The Copy OBS URL button inside OBS.
     - An OBS restart.
   - Cleaned up afterwards: test scene, mope.exe, its settings folder and log, scheduled tasks.
+  - Update, same day (voice run, see docs/windows-checklist.md): the exported HTML as a Local File source
+    passed with mope.exe closed. Still open: the panel as a dock, Copy OBS URL inside OBS, and the OBS restart.
 - [~] 4. Input program: done on macOS, Windows checks pending (user at the PC).
   - Mac: 14 tests for the key table, held keys, repeats, rate limit; 32 server tests; tracking
     end-to-end with a fake mope-input (switches on and off, kill after 500 ms, release on exit,
@@ -345,4 +347,7 @@ scene decoration colours, macOS and Linux input.
     - Test files left in C:\Users\shu\mope-test. Scheduled tasks and %APPDATA%\mope removed.
   - Notes: `SendKeys` does not send scan codes, so it can't test the keyboard listener; use
     keybd_event with KEYEVENTF_SCANCODE. `schtasks /change` asks for a password; recreate tasks.
-- [ ] 5. Package
+  - Update, same day (voice run): that run did not test tracking. The open items above stay open.
+- [~] 5. Package: partly, 2026-12-28 (Windows voice run). Zip contents and the SHA-256 of the three programs
+  match the build (checklist item 14). Not yet: the check from unzipping to visible in OBS, following only
+  the README.

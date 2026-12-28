@@ -1,7 +1,8 @@
 # Voice and emotion engine: plan
 
 Date: 2026-12-28. Status: proposal, no product code written.
-Paths are as in `mope`. "Measured" means run for this plan on an M2 Pro Mac. Nothing here has run on Windows.
+Paths are as in `mope`. "Measured" means run for this plan on an M2 Pro Mac, unless it says Windows. The Windows
+checks of 2026-12-28 are in [docs/windows-checklist.md](../windows-checklist.md) and are noted where they apply.
 
 ## Answer
 
@@ -21,7 +22,7 @@ ordinary talk. In our test, when the section 5 rules named an emotion it was the
 speech, but only 36% on conversational TV speech. So it must change mood rarely, fall back to neutral, and lose to a manual mood.
 
 **Owner decisions: none block the work.** No money, account or non-commercial licence is needed.
-Two costs to know about: the optional voice pack is a 239 MB file, and it uses about 325 MB of RAM while voice is on.
+Two costs to know about: the optional emotion file is a 239 MB file, and with it the voice program peaks at about 509 MB of RAM while voice is on (Windows, 2026-12-28; the Mac figure was 325 MB).
 
 ## 1. Audio capture
 
@@ -210,8 +211,10 @@ trained classifier. They show what the features hold, not what we ship: section 
 - **Language:** only English was tested. Outside the five supported languages, expect the prosody part to carry it.
 
 ### Cost
-SenseVoice through `rten`, 3 s window: 180 ms on one thread, 108 ms on two, peak memory 325 MB. **Windows CPU cost is
-unverified.** Protect the game regardless:
+SenseVoice through `rten`, 3 s window: 180 ms on one thread, 108 ms on two, peak memory 325 MB on the Mac. **Windows,
+measured 2026-12-28 on a recorded speech file played in real time: peak memory 509 MB and 18.6% of one core with the
+emotion file; 16 to 21 MB and 2 to 5% of one core without it.** The 20% budget below held on Windows with the file.
+Protect the game regardless:
 - one below-normal-priority thread, only when the last 3 s holds at least 1.2 s of speech
 - analysis runs on an audio-time schedule, never on the audio path. After a run that cost `c`, the next may start `5c`
   after the previous start, and never sooner than 1 s. At about 200 ms that is one run a second (20% of a core); on a
@@ -247,7 +250,7 @@ In a scratch folder, one minimal crate per row:
 
 Shell: rustc 1.101.0. `cpal`, `ort` (rc.13 and rc.15), `tract-onnx` and `rten` each built. A final crate with `cpal`, `rten`,
 `rten-tensor`, `earshot`, `rubato`, `realfft`, `hound`, `rtrb` and `serde_json` together also built: one 9.6 MB exe. Its Mac build
-listed microphones and loaded the SenseVoice file. No flake change was needed. The Windows exes were not run.
+listed microphones and loaded the SenseVoice file. No flake change was needed. The Windows exes were not run at the time. They were run on 2026-12-28; see the checklist.
 
 ## 5. Emotion to mood
 
@@ -571,7 +574,7 @@ No person needed. `cargo test` uses small committed clips; the larger sets run f
 | Snapshot on connect | exactly the frames and order in section 6, for both roles, voice on and off | not measured |
 | Mood changes on neutral reading, live, real time, 3 minutes per report speaker. **Original target: 2 a minute.** Gate: **relaxed** to a regression guard, mean over the four report speakers <= 2.5 a minute and no speaker above 3. Owner decision: keep the current rules, about 2 a minute on calm reading; a streamer who wants him calmer raises Hold in the panel | **Measured model means: 2.17 (fails the original target; my run 1), 1.83 (my run 2), 1.92 (manager's run). Model per speaker, run 2: jmk 1.67, ksp 1.67, rms 2.00, slt 2.00.** Basic: 0 to .67 per speaker, mean .33. Simulated 200 ms, report speakers: model max 2.33; tune mean 1.67. **Caveat:** each report speaker has only 74 to 82 s of unique speech, looped to 180 s, so later episodes repeat earlier audio and the three minutes are not independent. Three minutes resolves .33 a minute, so a per-speaker gate near 2 measures jitter, not calm |
 | Any mood after silence | neutral within 12 s | 10.0 s in both modes, after real speech |
-| Emotion thread, live, real time | <= 20% of one core, per instance | **19.0% model, 0.5% basic**, measured with four instances in real time, M2 Pro, release. Model runs took 250 to 300 ms of wall time, one run per 1 to 1.5 s. Windows CPU cost still unverified |
+| Emotion thread, live, real time | <= 20% of one core, per instance | **19.0% model, 0.5% basic**, measured with four instances in real time, M2 Pro, release. Model runs took 250 to 300 ms of wall time, one run per 1 to 1.5 s. Windows, 2026-12-28: 18.6% model and 2 to 5% basic, on a recorded speech file played in real time |
 | Live path with a slow model: no drops, no gaps, bounded lag, budget | 0 dropped, 0 gaps, lag < 1 s, <= 20% | Committed test `live_pace_with_a_slow_model_drops_nothing_and_keeps_the_budget` (250 ms classifier, 6 s paced): passes. Paced reading worst lag .3 s; blocks are queued on the worker thread, so the lag is the analysis time in the single-thread test |
 | Voice off: screenshots | pixel-identical to baseline | not measured |
 
@@ -607,7 +610,7 @@ Import of the `mope` tree must land first. Then T1; T2 to T6 can run side by sid
 | T5 | Server: child runner shared with tracking, voice child, routing, config, upgrade | `app/mope/src/{child,voice,tracking,app,protocol,config,settings,main,export}.rs` | T1 | Existing tests pass; fake child tests as in `tracking.rs`; old `settings.json` keeps its token; voice off at launch; stopping voice does not release keys; export holds no mic id; snapshot matches the section 6 table |
 | T6 | Character: mouth, brows, moods, talking motion, mood order | `overlay/index.html`, `overlay/options.js` | T1 | `tools/shots.mjs`: voice-off shots identical; sheet of 6 moods x 6 mouths x 9 outfits for owner approval; `hush`, a closed socket, and `state` with `voice` false each return to baseline |
 | T7 | Panel and mock: voice section, meter, calibration, fake voice | `overlay/panel.html`, `tools/mock-server.mjs` | T5, T6 | Works at 300 px; switch shows server state; every fault has a plain message; calibration shows example words; in `basic` the unavailable moods are disabled with the reason |
-| T8 | Evaluate, package, Windows check | `tools/voice-eval.*`, `README.md`, `licences/`, voice pack | all | Section 8 table filled in; person's checklist done on Windows |
+| T8 | Evaluate, package, Windows check | `tools/voice-eval.*`, `README.md`, `licences/`, emotion file | all | Section 8 table filled in; person's checklist done on Windows |
 
 **T1 in detail**
 
@@ -631,7 +634,7 @@ Notes for whoever does them:
 - **T4 needs the feature recipe:** 80 mel bins, 25 / 10 ms, Hamming, no dither, samples at 16-bit scale, stack 7 frames every 6, then the mean and scale in
   the ONNX metadata; inputs `language` 0 and `text_norm` 15. Compare with a saved reference: a wrong recipe still gives plausible answers.
 - **T5:** `tracking.rs` runs one child and its `finish` resets the whole state. Voice needs its own child and its own state.
-- **T8, voice pack:** a separate zip with `sensevoice-small.int8.onnx`, its licence, attribution and checksum, unzipped beside the exe. Mope never downloads
+- **T8, emotion file:** a separate zip with `sensevoice-small.int8.onnx`, its licence, attribution and checksum, unzipped beside the exe. Mope never downloads
   anything itself. Tested file, SHA-256: `c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51`.
 
 ## Known from the earlier OBS test on Windows
@@ -641,7 +644,7 @@ Reported as passed by the project owner's side; not re-run for this plan. It use
 - The Browser Source passes the socket's Origin check. The voice messages use the same socket, so they need no change there.
 
 ## Unverified
-- Everything in `mope-voice` on Windows: capture, `rten` speed on x86, memory, mic permission errors, anti-cheat.
+- On Windows, from 2026-12-28: live speech through a real microphone (the mic reported `silent`, most likely muted on the device); unplugging the mic; changing the default mic; sharing with OBS and Discord; exclusive mode; blocked mic access; CPU next to a game; anti-cheat. Results and steps are in [docs/windows-checklist.md](../windows-checklist.md). The Windows CPU and memory figures, the file, the exit on stdin close and the voice-off check are now measured.
 - Lip-sync delay through OBS. If OBS delays the mic, the mouth may lead the sound; a delay setting could be added later.
 - Emotion on real streamer speech, in any language but English, or over a long session. Samples were small: 738 and 531 clips.
 - Section 5 on live 3 s windows with smoothing, holds and guards: the scores are one decision per clip. Also the look of everything in section 7.

@@ -251,8 +251,9 @@ Mood from voice needs one extra file, the emotion model:
      Then turn Voice off and on in the panel.
 
 Without that file, voice still moves his mouth, and his mood only changes between calm and
-excited. Memory depends on the file: with it, voice uses about 325 MB while on. Without it, far less,
-about 21 MB peak (measured on a Mac).
+excited. Memory and CPU depend on the file. On Windows 11, with it, voice peaks at about 509 MB of
+memory and uses about 19% of one CPU core while on. Without it, it peaks at 16 to 21 MB and uses 2 to 5%
+of one core. Your PC may differ.
 
 
 4. Limits
