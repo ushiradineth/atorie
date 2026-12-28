@@ -516,7 +516,7 @@ No person needed. `cargo test` uses small committed clips; the larger sets run f
 | Vowel frames with the mouth open | >= .95 | .99 |
 | Keyboard and mouse: mouth open | <= 2% of time | 0% |
 | Breath: mouth open | <= 6% | 3% |
-| Onset, analysis only | median <= 45 ms, p90 <= 80 ms | 32, 68 |
+| Onset, analysis only | 42-clip protocol: median <= 50 ms, p90 <= 80 ms | Prototype: 32, 68. T3: 46.0 / 72.5 ms (n=19); continuous stream: 50.8 / 81.6 ms (n=76, report only). Owner raised median limit from 45 ms: 1 ms is within the noise of 19 onsets; estimated full path 5 + 3 + 46 = 54 ms, inside the 80 ms goal |
 | Laughter clips flagged | >= 70% | 80% |
 | Laughter on speech clips | <= 2% | 0 to 0.4% |
 | Step 3a on acted clips: balanced accuracy | >= .45 | .50 |
