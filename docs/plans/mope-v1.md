@@ -1,6 +1,6 @@
 # Mope v1 implementation plan
 
-Status: units 1 and 2 done. Next action: unit 3 (user runs it on Windows).
+Status: units 1 and 2 done; 3 and 4 tested on Windows except the items listed; voice work follows docs/plans/voice.md.
 
 Goal: Mope runs in OBS on Windows, everything about him can be changed from a panel inside OBS, and
 keyboard/mouse tracking can be completely absent while an anti-cheat game runs.
@@ -311,6 +311,19 @@ scene decoration colours, macOS and Linux input.
     stripped only from the export. The overlay keeps it, and its text is hidden in stream mode.
   - Not checked: OBS itself, including whether its Browser Source and dock send the exact Origin
     header, and the Copy OBS URL button inside OBS. Unit 3 covers both.
+- [~] 3. OBS on Windows: partly done, 2026-12-28 (shuwin, Windows 11). Results:
+  - Passed in OBS on Windows:
+    - Transparency: a red source under the overlay shows through.
+    - Scene changed to Plain from the panel, live; the overlay is opaque.
+    - Skin colour set to green and cleared, live.
+    - OBS's Browser Source connects to the overlay socket with the token in the URL, so its
+      Origin header is accepted.
+  - Not tested yet:
+    - The panel as an OBS Custom Browser Dock.
+    - The exported HTML as a Local File source.
+    - The Copy OBS URL button inside OBS.
+    - An OBS restart.
+  - Cleaned up afterwards: test scene, mope.exe, its settings folder and log, scheduled tasks.
 - [~] 4. Input program: done on macOS, Windows checks pending (user at the PC).
   - Mac: 14 tests for the key table, held keys, repeats, rate limit; 32 server tests; tracking
     end-to-end with a fake mope-input (switches on and off, kill after 500 ms, release on exit,
@@ -332,6 +345,4 @@ scene decoration colours, macOS and Linux input.
     - Test files left in C:\Users\shu\mope-test. Scheduled tasks and %APPDATA%\mope removed.
   - Notes: `SendKeys` does not send scan codes, so it can't test the keyboard listener; use
     keybd_event with KEYEVENTF_SCANCODE. `schtasks /change` asks for a password; recreate tasks.
-- [ ] 3. OBS on Windows
-- [ ] 4. Input program
 - [ ] 5. Package
