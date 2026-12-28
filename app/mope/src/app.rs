@@ -3,7 +3,7 @@
 
 use crate::config::Config;
 use crate::protocol::{
-    ClientMsg, PresetOp, Role, config_json, error_json, presets_json, state_json,
+    CalibrateOp, ClientMsg, PresetOp, Role, config_json, error_json, presets_json, state_json,
 };
 use crate::settings::{self, Settings};
 use crate::tracking::Live;
@@ -38,7 +38,9 @@ pub struct Event {
 }
 
 pub struct App {
-    settings: Mutex<Settings>,
+    pub(crate) settings: Arc<Mutex<Settings>>,
+    pub voice: crate::voice::Voice,
+    pub port: u16,
     path: PathBuf,
     pub live: Arc<Live>,
 }
@@ -47,10 +49,24 @@ impl App {
     /// `program` is the `mope-input` binary that tracking runs.
     pub fn new(settings: Settings, path: PathBuf, program: PathBuf) -> App {
         let (events, _) = broadcast::channel(256);
+        let voice_program = program.with_file_name(if cfg!(windows) {
+            "mope-voice.exe"
+        } else {
+            "mope-voice"
+        });
+        let settings = Arc::new(Mutex::new(settings));
+        let live = Arc::new(Live::new(program, events));
         App {
-            settings: Mutex::new(settings),
+            voice: crate::voice::Voice::new(
+                voice_program,
+                live.clone(),
+                settings.clone(),
+                path.clone(),
+            ),
+            port: crate::server::PORT,
+            settings,
             path,
-            live: Arc::new(Live::new(program, events)),
+            live,
         }
     }
 
@@ -69,10 +85,23 @@ impl App {
     /// The frames a socket needs when it connects, or when it has missed events.
     pub fn snapshot(&self, role: Role) -> Vec<String> {
         let s = self.settings.lock().expect("settings lock");
-        let tracking = *self.live.tracking.lock().expect("tracking lock");
-        let mut out = vec![config_json(&s.config), state_json(tracking)];
+        let tracking = self.live.tracking.lock().expect("tracking lock");
+        let voice = self.live.voice.lock().expect("voice lock");
+        let mut out = vec![config_json(&s.config), state_json(*tracking, voice.on)];
+        if voice.on {
+            out.push(voice.mood.to_string());
+            out.push(voice.laugh.to_string());
+        }
         if role == Role::Panel {
             out.push(presets_json(&s.presets));
+            if voice.on
+                && let Some(ready) = &voice.ready
+            {
+                out.push(ready.to_string());
+            }
+            out.push(voice.fault.to_string());
+            out.push(crate::voice::mics(&voice, &s.mic).to_string());
+            out.push(crate::voice::profile_saved(&s).to_string());
         }
         out
     }
@@ -87,7 +116,55 @@ impl App {
             Ok(msg) => msg,
             Err(_) => return Some(error_json("unrecognised message")),
         };
-        match msg {
+        let retune = matches!(
+            &msg,
+            ClientMsg::Set { .. }
+                | ClientMsg::Preset {
+                    op: PresetOp::Load,
+                    ..
+                }
+        );
+        let reply = match msg {
+            ClientMsg::Voice { on } => self.voice.set(on).err().map(|m| error_json(&m)),
+            ClientMsg::Mics => self.voice.list().err().map(|m| error_json(&m)),
+            ClientMsg::Mic { id } => {
+                if !crate::voice::valid_mic(&id) {
+                    return Some(error_json("invalid microphone id"));
+                }
+                if self.settings.lock().expect("settings lock").mic == id {
+                    return None;
+                }
+                self.voice.restart_after(|| {
+                    self.commit(|s| {
+                        s.mic = id;
+                        let state = self.live.voice.lock().expect("voice lock");
+                        Ok(vec![Event {
+                            audience: Audience::PanelOnly,
+                            text: crate::voice::mics(&state, &s.mic).to_string().into(),
+                        }])
+                    })
+                })
+            }
+            ClientMsg::Calibrate {
+                op: CalibrateOp::Reset,
+            } => self.voice.restart_after(|| {
+                self.commit(|s| {
+                    s.profile = None;
+                    Ok(vec![Event {
+                        audience: Audience::PanelOnly,
+                        text: crate::voice::profile_saved(s).to_string().into(),
+                    }])
+                })
+            }),
+            ClientMsg::Calibrate { op } => self
+                .voice
+                .calibrate(match op {
+                    CalibrateOp::Start => "start",
+                    CalibrateOp::Cancel => "cancel",
+                    CalibrateOp::Reset => unreachable!(),
+                })
+                .err()
+                .map(|m| error_json(&m)),
             ClientMsg::Set { patch } => self.commit(|s| {
                 s.config = s.config.with_patch(patch)?;
                 Ok(vec![config_event(&s.config)])
@@ -119,7 +196,11 @@ impl App {
                 .set_switches(kb, mouse)
                 .err()
                 .map(|m| error_json(&m)),
+        };
+        if reply.is_none() && retune {
+            return self.voice.retune().err().map(|m| error_json(&m));
         }
+        reply
     }
 
     fn commit(
@@ -141,6 +222,13 @@ impl App {
             let _ = self.live.events.send(event);
         }
         None
+    }
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        let _ = self.voice.set(false);
+        let _ = self.live.set_switches(false, false);
     }
 }
 
@@ -258,6 +346,6 @@ mod tests {
     fn panel_snapshot_includes_presets_and_overlay_does_not() {
         let (app, _) = app_in("snapshot");
         assert_eq!(app.snapshot(Role::Overlay).len(), 2);
-        assert_eq!(app.snapshot(Role::Panel).len(), 3);
+        assert_eq!(app.snapshot(Role::Panel).len(), 6);
     }
 }

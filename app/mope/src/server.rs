@@ -20,7 +20,6 @@ use std::sync::Arc;
 use tokio::sync::broadcast::error::RecvError;
 
 pub const PORT: u16 = 4747;
-const ORIGINS: [&str; 2] = ["http://127.0.0.1:4747", "http://localhost:4747"];
 const MAX_MESSAGE_BYTES: usize = 16 * 1024;
 
 const OVERLAY_HTML: &str = include_str!("../../../overlay/index.html");
@@ -117,7 +116,7 @@ async fn websocket(
         Some("panel") => Role::Panel,
         Some(_) => return StatusCode::BAD_REQUEST.into_response(),
     };
-    if !token_matches(&app, q.token.as_deref()) || !origin_allowed(&headers) {
+    if !token_matches(&app, q.token.as_deref()) || !origin_allowed(&headers, app.port) {
         return StatusCode::FORBIDDEN.into_response();
     }
     upgrade
@@ -125,11 +124,18 @@ async fn websocket(
         .on_upgrade(move |socket| run_socket(app, role, socket))
 }
 
-fn origin_allowed(headers: &HeaderMap) -> bool {
+fn origin_allowed(headers: &HeaderMap, port: u16) -> bool {
     headers
         .get(header::ORIGIN)
         .and_then(|value| value.to_str().ok())
-        .is_some_and(|origin| ORIGINS.contains(&origin))
+        .is_some_and(|origin| {
+            [
+                format!("http://127.0.0.1:{port}"),
+                format!("http://localhost:{port}"),
+            ]
+            .iter()
+            .any(|allowed| allowed == origin)
+        })
 }
 
 /// Compares in constant time so the token cannot be guessed from response timing.
@@ -246,11 +252,11 @@ mod tests {
     #[test]
     fn origin_must_match_exactly() {
         let mut h = HeaderMap::new();
-        assert!(!origin_allowed(&h));
+        assert!(!origin_allowed(&h, PORT));
         h.insert(header::ORIGIN, "http://127.0.0.1:4747".parse().unwrap());
-        assert!(origin_allowed(&h));
+        assert!(origin_allowed(&h, PORT));
         h.insert(header::ORIGIN, "http://localhost:4747".parse().unwrap());
-        assert!(origin_allowed(&h));
+        assert!(origin_allowed(&h, PORT));
         for bad in [
             "https://127.0.0.1:4747",
             "http://127.0.0.1:4748",
@@ -258,7 +264,68 @@ mod tests {
             "null",
         ] {
             h.insert(header::ORIGIN, bad.parse().unwrap());
-            assert!(!origin_allowed(&h), "{bad}");
+            assert!(!origin_allowed(&h, PORT), "{bad}");
+        }
+    }
+
+    #[test]
+    fn origin_follows_the_selected_port() {
+        let mut h = HeaderMap::new();
+        h.insert(header::ORIGIN, "http://127.0.0.1:14747".parse().unwrap());
+        assert!(origin_allowed(&h, 14747));
+        assert!(!origin_allowed(&h, PORT));
+        h.insert(header::ORIGIN, "http://localhost:14747".parse().unwrap());
+        assert!(origin_allowed(&h, 14747));
+        h.insert(header::ORIGIN, "http://localhost:4747".parse().unwrap());
+        assert!(!origin_allowed(&h, 14747));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn two_servers_use_their_own_port_and_origin_on_real_sockets() {
+        use std::io::{Read, Write};
+        use std::net::TcpStream;
+        use std::time::Duration;
+        use tokio::net::TcpListener;
+
+        fn handshake(port: u16, origin_port: u16, token: &str) -> String {
+            let mut socket = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            write!(socket,"GET /ws?token={token} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{origin_port}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n").unwrap();
+            let mut header = Vec::new();
+            while !header.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                socket.read_exact(&mut byte).unwrap();
+                header.push(byte[0]);
+            }
+            String::from_utf8(header).unwrap()
+        }
+        let mut servers = Vec::new();
+        for _ in 0..2 {
+            let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let mut app = App::new(
+                Settings::fresh(),
+                std::env::temp_dir().join(format!("mope-wire-{port}/settings.json")),
+                PathBuf::from("/nonexistent/mope-input"),
+            );
+            app.port = port;
+            let token = app.token();
+            let task = tokio::spawn(async move {
+                axum::serve(listener, router(Arc::new(app))).await.unwrap();
+            });
+            servers.push((port, token, task));
+        }
+        for (port, token, _) in &servers {
+            assert!(handshake(*port, *port, token).starts_with("HTTP/1.1 101"));
+            let foreign = servers.iter().find(|(p, _, _)| p != port).unwrap().0;
+            assert!(handshake(*port, foreign, token).starts_with("HTTP/1.1 403"));
+            assert!(handshake(*port, *port, "wrong-token").starts_with("HTTP/1.1 403"));
+        }
+        for (_, _, task) in servers {
+            task.abort();
+            let _ = task.await;
         }
     }
 

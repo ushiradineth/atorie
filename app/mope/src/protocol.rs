@@ -13,8 +13,12 @@ pub enum Role {
 }
 
 #[derive(Deserialize, Debug)]
-#[serde(tag = "t", rename_all = "lowercase")]
+#[serde(tag = "t", rename_all = "lowercase", deny_unknown_fields)]
 pub enum ClientMsg {
+    Voice { on: bool },
+    Mics,
+    Mic { id: String },
+    Calibrate { op: CalibrateOp },
     Set { patch: Patch },
     Track { kb: bool, mouse: bool },
     Preset { op: PresetOp, name: String },
@@ -26,6 +30,14 @@ pub enum PresetOp {
     Save,
     Load,
     Delete,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum CalibrateOp {
+    Start,
+    Cancel,
+    Reset,
 }
 
 /// Live tracking switches. Never saved; both are off at every launch.
@@ -47,6 +59,7 @@ struct StateMsg {
     t: &'static str,
     kb: bool,
     mouse: bool,
+    voice: bool,
 }
 
 #[derive(Serialize)]
@@ -69,11 +82,12 @@ pub fn config_json(config: &Config) -> String {
     .expect("config serialises")
 }
 
-pub fn state_json(tracking: Tracking) -> String {
+pub fn state_json(tracking: Tracking, voice: bool) -> String {
     serde_json::to_string(&StateMsg {
         t: "state",
         kb: tracking.kb,
         mouse: tracking.mouse,
+        voice,
     })
     .expect("state serialises")
 }
