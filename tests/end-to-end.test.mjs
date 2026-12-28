@@ -339,4 +339,33 @@ test('real mope and mope-voice on a WAV drive the overlay mouth, and voice off s
   assert.equal(last.mood, 'neutral', 'mood not neutral after voice off');
   assert.equal(last.level, 0, 'mood level not zero after voice off');
   assert.ok(faults.every(code => code === 'none' || code === 'silent'), `unexpected faults ${JSON.stringify(faults)}`);
+
+  // Hush in the middle of speech. The first run stopped after silence, where the mouth was already shut,
+  // so it cannot show that the overlay closes an open mouth. Run again, and switch voice off once the mouth is open.
+  const readyCount = (await panelLog()).filter(e => e.m.t === 'ready').length;
+  await evalJs('window.__panel.send(JSON.stringify({ t: "voice", on: true }))');
+  await waitFor(async () => (await panelLog()).filter(e => e.m.t === 'ready').length > readyCount, { timeout: 20_000, what: 'second mope-voice ready' });
+  const sample = () => evalJs('(() => { const p = window.buddy.picture().pose; return [p.mouth, p.mood, p.level]; })()');
+  let beforeStop;
+  await waitFor(async () => {
+    const [mouth, mood, level] = await sample();
+    if (mouth > 0.3) beforeStop = { mouth, mood, level };
+    return beforeStop;
+  }, { timeout: 8000, what: 'mouth open during speech in the second run' });
+  await evalJs('window.__panel.send(JSON.stringify({ t: "voice", on: false }))');
+  await waitFor(async () => (await state())?.voice === false, { timeout: 5000, what: 'second state voice false' });
+  assert.deepEqual(processesMentioning(`--wav ${wav}`), [], 'mope-voice still running after the mid-speech stop');
+  // The overlay eases the mouth shut (about 50 ms), so judge the end of the window, and check it never reopens.
+  const closing = [];
+  for (let i = 0; i < 20; i++) {
+    const [mouth, mood, level] = await sample();
+    closing.push({ mouth, mood, level });
+    await new Promise(resolve => setTimeout(resolve, 40));
+  }
+  t.diagnostic(`mid-speech stop at mouth ${beforeStop.mouth.toFixed(2)}; after stop peak ${Math.max(...closing.map(c => c.mouth)).toFixed(3)}`);
+  assert.ok(beforeStop.mouth > 0.3, 'the mouth was not open when voice was stopped');
+  assert.ok(closing.at(-1).mouth < 0.02, `mouth still open after a mid-speech stop (${closing.at(-1).mouth.toFixed(3)})`);
+  assert.ok(closing.every(c => c.mouth <= beforeStop.mouth + 1e-9), 'mouth opened again after a mid-speech stop');
+  assert.equal(closing.at(-1).mood, 'neutral', 'mood not neutral after a mid-speech stop');
+  assert.equal(closing.at(-1).level, 0, 'mood level not zero after a mid-speech stop');
 });

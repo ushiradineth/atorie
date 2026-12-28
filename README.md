@@ -80,8 +80,9 @@ Mope does not download it for you.
 3. Rename it to `sensevoice-small.int8.onnx` and put it next to `mope-voice.exe`. In the zip, that is the
    same folder as `mope.exe`. Then turn Voice off and on in the panel.
 
-Without the file, voice still moves his mouth. His mood changes only between calm and excited. Its
-memory use is about 325 MB while voice is on. That number was measured on a Mac.
+Without the file, voice still moves his mouth. His mood changes only between calm and excited. Memory is
+the part that depends on the file. With it, the voice program uses about 325 MB while voice is on. Without it,
+far less: about 21 MB peak, measured on a Mac.
 
 ### Tuning
 
@@ -98,14 +99,16 @@ All of these are in the panel and apply at once:
 
 ### How accurate the mood is
 
-<!-- accuracy: begin. Numbers from docs/plans/voice.md section 5, "What these rules score". The owner updates this paragraph. -->
-**Read this before you rely on mood.** Tested on unseen speakers, the mood rules named an emotion in 39% of
-acted clips (actors, CREMA-D), and that emotion was the right one 68% of the time. Neutral speech stayed
-neutral 94% of the time. On TV dialogue (MELD), which is closer to ordinary talk, they named an emotion in
-37% of clips, and it was right 36% of the time; neutral stayed neutral 72% of the time. Balanced accuracy was
-.50 on the acted clips (chance .25) and .35 on the TV clips (chance .20). Only English was tested. So treat
-mood from voice as a rough hint that often misses, not a reading of anyone's feelings. The mouth is a separate
-matter: it follows loudness and vowel shape, and it is not measured by these numbers.
+<!-- accuracy: begin. Numbers from docs/plans/voice.md section 5, "What these rules score", on held-back speakers. The owner updates this paragraph. -->
+**Read this before you rely on mood.** The mood rules were tuned to be calm. They mostly stay neutral, and they react only to clear, strong emotion. The numbers below are on held-back speakers. They are optimistic, because those speakers were visible while the rules were tuned.
+
+- **Acted speech** (CREMA-D, actors): the rules named an emotion in 22% of clips, and it was right 90% of the time when they did. Neutral stayed neutral 98% of the time. Balanced accuracy .45 (chance .25).
+- **TV dialogue** (MELD), closer to ordinary talk: they named an emotion in 29% of clips, and it was right 46% of the time. Neutral stayed neutral 81% of the time. Balanced accuracy .34 (chance .20).
+- **Laughter:** caught 22 of 30 laughing clips, with no false laughs on speech clips.
+- **Calm reading:** at most 2 mood changes a minute.
+- **Language:** English only.
+
+So treat mood from voice as a hint for obvious, strong emotion, not as a reading of anyone's feelings. The mouth is a separate matter: it follows loudness and vowel shape, and these numbers do not measure it.
 <!-- accuracy: end -->
 
 ### Privacy

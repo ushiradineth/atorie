@@ -6,6 +6,8 @@
 #                                      owner's own use. The model never goes into the zip: its licence is not
 #                                      ours to redistribute, so the streamer downloads it (see README.md).
 #
+# Every run rebuilds dist/mope/ from scratch. That deletes any model copied there earlier, so a run without
+# a model path removes it: pass the model path again to put it back.
 # Needs the nix development shell (cargo, the mingw binutils, node, zip, unzip).
 # Sourcing this file defines the functions without running anything, so check_imports can be used alone.
 set -euo pipefail
@@ -249,14 +251,15 @@ Mood from voice needs one extra file, the emotion model:
      Then turn Voice off and on in the panel.
 
 Without that file, voice still moves his mouth, and his mood only changes between calm and
-excited. While voice is on, Mope uses about 325 MB of memory (measured on a Mac).
+excited. Memory depends on the file: with it, voice uses about 325 MB while on. Without it, far less,
+about 21 MB peak (measured on a Mac).
 
 
 4. Limits
 ---------
 - The mouth opens for speech. Typing and mouse clicks mostly leave it shut.
-- Mood from voice is a rough guess and is often wrong for ordinary talk. Turn off
-  "Voice sets mood" in the panel if you do not want your voice to change him.
+- Mood from voice mostly stays neutral. It reacts only to clear, strong emotion, and it is
+  English only. Turn off "Voice sets mood" in the panel if you do not want your voice to change him.
 - Game sound from speakers can move his mouth. Headphones fix that.
 - README-full.md in this folder has the numbers behind these limits.
 
