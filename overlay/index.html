@@ -146,10 +146,10 @@ mug.add(at(solid(new T.CylinderGeometry(.3,.27,.6,28),reg('mug',toon(0x6f9fc0)))
 const eye=(w,h)=>{const g=new T.Group();g.add(new T.Mesh(new T.SphereGeometry(1,24,18).scale(w,h,.05),flat(INK)),at(new T.Mesh(new T.SphereGeometry(w*.34,12,10),flat(0xffffff)),-w*.25,-h*.12,.05),at(new T.Mesh(new T.SphereGeometry(w*.18,10,8),flat(0xffffff)),w*.35,-h*.42,.045));return g};
 const arc=(r,t,flip,span=Math.PI)=>{const g=new T.Group(),m=new T.Mesh(new T.TorusGeometry(r,t,10,24,span),flat(INK));m.rotation.z=(flip?0:Math.PI)+(Math.PI-span)/2;g.add(m);return g};
 // the shared sleepy, bespectacled face
-const makeFace=(h,D,skin,o)=>{const {ex=.42,ey=.02,my=-.28,frame=INK,blush=0xe58fae,lid:lw=.4}=o,F={};
+const makeFace=(h,D,skin,o)=>{const {ex=.42,ey=.02,my=-.28,frame=INK,blush=0xe58fae,lid:lw=.4}=o,F={underEyes:[]};
   F.eyes=[-ex,ex].map((x,i)=>{const e=stick(eye(.155,.175),x,ey,D,.01);h.add(e);
     const lid=new T.Group();lid.add(new T.Mesh(new T.SphereGeometry(1,28,14,0,Math.PI*2,0,Math.PI/2).scale(.2,.26,.095),skin),at(box(lw,.04,.03,flat(INK),0),0,0,.085));e.add(lid);e.userData.lid=lid;
-    h.add(stick(arc(.13,.012,0,1.5),x,ey-.15,D,.006));return e});
+    const under=stick(arc(.13,.012,0,1.5),x,ey-.15,D,.006);h.add(under);F.underEyes.push(under);return e});
   if(blush)[-1,1].forEach(q=>h.add(stick(new T.Mesh(new T.SphereGeometry(1,20,14).scale(.12,.06,.02),flat(blush)),q*(ex+.27),my+.03,D,.012)));
   const m={smile:arc(.075,.022),frown:arc(.09,.022,1),open:new T.Mesh(new T.SphereGeometry(1,24,18).scale(.095,.1,.04),flat(0x6b2747))};
   for(const k in m){stick(m[k],0,my,D,.02);h.add(m[k])}F.m=m;
@@ -204,7 +204,7 @@ const brim=(bx,bz,f,c)=>{const b=new T.SphereGeometry(1,84,28),p=b.attributes.po
  [[-1.0,.5,-.2,-.62,.14,.27],[-.68,.72,-.1,-.44,.2,.27],[-.3,.86,-.12,-.5,.2,.27],[.08,.9,.06,-.4,.2,.27],[.44,.84,.06,-.52,.2,.27],[.8,.64,.14,-.46,.18,.27],[1.05,.42,.2,-.64,.12,.26]].forEach(a=>lk('fringe',...a));
  [[-1.2,.05,-.24,-.6,.05,.28],[1.2,.05,.24,-.6,.05,.28]].forEach(a=>lk('sides',...a));
  [[-.55,-.15,-.42,.3,.0,.27],[-.1,-.2,-.16,.42,.0,.27],[.35,-.15,.26,.36,.0,.27],[.8,-.1,.46,.2,.0,.26]].forEach(a=>lk('crown',...a));
- fan.bag=reg('bag',flat(0xb06f5c));[-.42,.42].forEach(x=>h.add(stick(new T.Mesh(new T.SphereGeometry(1,20,12).scale(.17,.06,.012),fan.bag),x,-.17,D,.004)));}
+ fan.bag=reg('bag',flat(0xb06f5c));fan.bags=[-.42,.42].map(x=>{const bag=stick(new T.Mesh(new T.SphereGeometry(1,20,12).scale(.17,.06,.012),fan.bag),x,-.17,D,.004);h.add(bag);return bag});}
 {const o=wear('shu');o.add(strap(0x5a3a28,.8,1.12,.17,'shu.trim'));goggles(o,.8,0xffcc4d,0xb8742c,0x7a4a26,2.6,'shu.main')}
 {const o=wear('aviator'),c=reg('aviator.main',toon(0x7b5138)),fur=reg('aviator.trim',toon(0xe9dcc3));
  o.add(solid(dome(1.06,1.02),c),strap(0x4a2f26,.78,1.1,.16));goggles(o,.74,0x8fb0a0,0x5d7a70,0x3f7f9a,2.2);
@@ -294,6 +294,60 @@ const drops=[...Array(9)].map((_,i)=>{const d=ball(.03,.09,.03,flat(0x9cc4ff),nu
 const zc=document.createElement('canvas');zc.width=zc.height=64;{const c=zc.getContext('2d');c.lineJoin=c.lineCap='round';for(const [w,k] of[[20,'#1c1733'],[9,'#f3ecff']]){c.lineWidth=w;c.strokeStyle=k;c.beginPath();c.moveTo(16,16);c.lineTo(48,16);c.lineTo(16,48);c.lineTo(48,48);c.stroke()}}
 const ztex=new T.CanvasTexture(zc),zs=[0,1,2].map(i=>{const z=new T.Sprite(new T.SpriteMaterial({map:ztex,transparent:true,depthTest:false}));scene.add(z);return z});
 
+// Voice art is separate from B.m: the original animation owns those three mouth names.
+const V={brows:[],cheeks:[],arcs:[],steam:[],lowerLids:[],roundEyes:[]};
+{const random=Math.random;let uuid=0;
+ // Three's constructors generate random UUIDs. Isolate those from the existing blink/demo sequence.
+ try{Math.random=()=>((uuid=(uuid+0x9e3779b9)>>>0)/4294967296);
+ const B=buddies.mope;V.root=new T.Group();B.h.add(V.root);V.root.visible=false;
+ const mouth=V.mouth=at(new T.Group(),0,-.26,1.48);V.root.add(mouth);
+ // The oval's bottom stays at zero, so opening grows towards the bridge, away from the collar.
+ V.cavity=at(ball(1,1,.22,toon(0x502139),hull(.10)),0,1,0);mouth.add(V.cavity);
+ V.teeth=at(ball(.82,.19,.025,toon(0xfff3df),null),0,1.5,.27);
+ V.tongue=at(ball(.55,.27,.025,toon(0xf08f9e),null),0,.43,.27);mouth.add(V.teeth,V.tongue);
+ const grin=new T.Shape();grin.moveTo(-.9,1.9);grin.lineTo(.9,1.9);
+ grin.quadraticCurveTo(1.05,1.9,1,1.55);grin.bezierCurveTo(.94,.55,.6,0,0,0);
+ grin.bezierCurveTo(-.6,0,-.94,.55,-1,1.55);grin.quadraticCurveTo(-1.05,1.9,-.9,1.9);
+ const grit=new T.Shape();grit.moveTo(-1,.25);grit.quadraticCurveTo(0,.85,1,.25);
+ grit.lineTo(.83,1.55);grit.quadraticCurveTo(0,2.2,-.83,1.55);grit.closePath();
+ const outlined=(shape,color)=>{const g=new T.Group(),geo=new T.ShapeGeometry(shape,32);
+   const rim=new T.Mesh(geo,flat(INK));rim.scale.set(1.10,1.10,1);rim.position.set(0,-.1,.22);
+   g.add(rim,at(new T.Mesh(geo,toon(color)),0,0,.24));mouth.add(g);return g};
+ V.grin=outlined(grin,0x502139);V.grit=outlined(grit,0x502139);
+ V.grin.add(at(box(1.68,.31,.025,toon(0xfff3df),0),0,1.64,.28));
+ const teeth=new T.Shape();teeth.moveTo(-.72,.42);teeth.quadraticCurveTo(0,.9,.72,.42);
+ teeth.lineTo(.64,1.52);teeth.quadraticCurveTo(0,1.99,-.64,1.52);teeth.closePath();
+ V.grit.add(at(new T.Mesh(new T.ShapeGeometry(teeth,32),toon(0xfff3df)),0,0,.28));
+ V.grit.add(new T.Mesh(loft([[-.73,1,.30],[0,1.32,.30],[.73,1,.30]],[.085,.085,.085],24,8),flat(INK)));
+ V.baseEyes=B.eyes.map(e=>e.position.clone());
+ V.baseUnderEyes=B.underEyes.map(e=>e.position.clone());
+ V.clip=new T.Matrix4();V.point=new T.Vector3();V.bridgePoint=new T.Vector3();
+ const skin=reg('skin',toon(0xd99f78));
+ [-1,1].forEach(q=>{
+   const brow=new T.Shape();brow.moveTo(-.2,-.025);brow.quadraticCurveTo(0,-.015,.2,-.025);
+   brow.lineTo(.16,.035);brow.quadraticCurveTo(-.05,.09,-.19,.035);brow.closePath();
+   const b=at(new T.Group(),q*.42,.36,1.56),geo=new T.ShapeGeometry(brow,20);
+   const rim=new T.Mesh(geo,skin);rim.scale.set(1.16,1.55,1);
+   b.add(rim,at(new T.Mesh(geo,reg('hair',toon(0x35323f))),0,0,.012));V.root.add(b);V.brows.push(b);
+   const cheek=at(ball(.19,.08,.018,reg('voiceBlush',toon(0xe58fae)),null),q*.82,-.13,1.16);V.root.add(cheek);V.cheeks.push(cheek);
+   const a=at(arc(.145,.026,1),q*.42,.035,1.30);a.scale.y=.8;V.root.add(a);V.arcs.push(a);
+   const lower=at(new T.Group(),q*.42,-.10,1.245);
+   lower.add(new T.Mesh(new T.SphereGeometry(1,24,14,0,Math.PI*2,Math.PI/2,Math.PI/2).scale(.19,.12,.05),skin),at(box(.28,.014,.012,flat(INK),0),0,0,.05));
+   V.root.add(lower);V.lowerLids.push(lower);
+   const eye=at(new T.Group(),q*.42,.02,1.19);
+   eye.add(ball(.20,.21,.035,toon(0xfff7ed),hull(.06)));
+   const pupil=at(ball(.075,.085,.025,flat(INK),null),0,0,.06);
+   pupil.add(at(ball(.025,.025,.01,flat(0xffffff),null),-.018,.026,.025));eye.add(pupil);eye.userData.pupil=pupil;
+   V.root.add(eye);V.roundEyes.push(eye);
+ });
+ const steam=V.puff=at(new T.Group(),1.55,.56,1.5);V.root.add(steam);
+ for(let i=0;i<3;i++){const p=at(new T.Group(),i*.20,i*.23,0);
+   p.add(ball(.14,.15,.07,toon(0xf3ecff),THIN),at(ball(.12,.12,.065,toon(0xf3ecff),THIN),.11,-.025,0));steam.add(p);V.steam.push(p)}
+ // Extras neither cast shadows nor consume randomness, preserving every voice-off frame.
+ V.root.traverse(o=>{o.castShadow=false});
+ }finally{Math.random=random}
+}
+
 // ---- input: these three calls are all a desktop helper would need to drive it
 const now=()=>performance.now()/1000;
 const inp={x:0,y:0,mt:-9,click:0,kt:-9,rt:-9,last:now(),heat:0};
@@ -302,6 +356,22 @@ const buddy=window.buddy={
   click(d){inp.click=d?1:0;inp.mt=inp.last=now()},
   key(code,d){const k=keys[code]||keys[anyKey[code.length%4]],u=k.userData;if(d){if(!u.held.has(code)){inp.heat=Math.min(1.25,inp.heat+.075);hit(k)}u.held.add(code);inp.kt=inp.last=now();if(u.col>6.9)inp.rt=now()}else u.held.delete(code);u.down=u.held.size?1:0}};
 let wearing='shu',who='mope',mood='auto',over=false,demo=null,touched=false;
+const character=window.MOPE_CHARACTER;
+const voice={on:false,open:0,v:[1,0,0,0,0],mood:'neutral',level:0,laugh:false,laughLevel:1,
+  mouth:0,chuckle:0,talk:0,follow:0,tilt:0,phrase:0,lastOpen:0,enabled:true};
+const expression={happy:0,hype:0,angry:0,surprised:0,brows:0,lift:0};
+let surpriseAt=-99,blinks=true;
+let selectedMood={mood:'neutral',level:0};
+const voiceCalm=matchMedia('(prefers-reduced-motion: reduce)');
+const unit=n=>typeof n==='number'&&Number.isFinite(n)&&n>=0&&n<=1;
+buddy.mouth=(open,v)=>{
+  if(!unit(open)||!Array.isArray(v)||v.length!==5||!v.every(unit)||Math.abs(v.reduce((a,b)=>a+b,0)-1)>.03)return;
+  voice.on=true;voice.open=open;voice.v=v.slice();if(open>.08){inp.last=now();if(voice.lastOpen<=.08)voice.phrase++;}voice.lastOpen=open;
+};
+buddy.voiceMood=(mood,level)=>{if(!character.moods.includes(mood)||!unit(level))return;if(mood==='surprised'&&voice.mood!=='surprised')surpriseAt=now();voice.on=true;voice.mood=mood;voice.level=level};
+buddy.laugh=(on,level=1)=>{if(typeof on!=='boolean'||!unit(level))return;voice.on=true;voice.laugh=on;voice.laughLevel=level;if(on)inp.last=now()};
+buddy.hush=()=>{voice.on=false;voice.open=0;voice.mood='neutral';voice.level=0;voice.laugh=false;voice.lastOpen=0;voice.phrase=0};
+buddy.blink=on=>{blinks=!!on};
 const hands=[0,1].map(i=>({p:new T.Vector3(i?-1:1,.5,1.5),t:new T.Vector3(),k:keys[i?'KeyJ':'KeyF'],tap:0,fum:0}));
 const tmp=new T.Vector3();
 function hit(k){const right=show.mouse&&k.userData.col>6.9&&now()-inp.mt>.45,h=hands[right?1:0];h.k=k;h.tap=1;h.f=(right?[0,1,2]:[2,1,0])[Math.min(2,Math.floor((right?k.userData.col-6:6-k.userData.col)/2.1))];slip=Math.min(1,slip+.022);if(push>0){push=0;slip=0}
@@ -337,6 +407,7 @@ function tintFrom(key,parent,base){const d=rgb(MOPE_OPTIONS.colors[parent]),o=rg
 function dye(){
   for(const k in MOPE_OPTIONS.colors)for(const m of paints[k]||[])m.color.setHex(rgb(colorOf(k)));
   tintFrom('bag','skin',0xb06f5c);tintFrom('keyTop','keys',0x50505b);
+  tintFrom('voiceBlush','skin',0xe58fae);
   HOT.setHex(rgb(colorOf('keyGlow')));
   for(const k of allKeys){k.userData.base.copy(k.material.color);k.userData.tb.copy(k.userData.top.color)}
   const sd=fan.stripe.image.data,n=rgb(colorOf('nightcap.main'));sd[0]=n>>16;sd[1]=(n>>8)&255;sd[2]=n&255;fan.stripe.needsUpdate=true;
@@ -356,7 +427,7 @@ let place='shop';const parts=()=>{const f=place!=='room';room.visible=place==='r
   for(const k in hats)hats[k].scale.setScalar(k==='shu'||k==='hoodie'?1:k==='headset'?1.06:1.09);
   document.documentElement.style.setProperty('--wall',{room:'#35325c',clean:'#7fb1b5'}[place]||'#a87850');dye()};
 const setWear=pick('wear','shu',v=>{wearing=v;for(const k in hats)hats[k].visible=k===v;parts()});
-const setMood=pick('mood','auto',v=>{mood=v;inp.last=now()});
+const setMood=pick('mood','auto',v=>{if(v==='surprised'&&mood!=='surprised')surpriseAt=now();mood=v;inp.last=now()});
 // each view remembers its own set of props
 const views={};for(const v of['shop','room','over','clean'])views[v]={cat:+(v!=='clean'),coffee:+(v!=='clean'),lamp:+(v!=='clean'),table:+(v!=='clean'),mouse:1,kb:1};
 try{const o=JSON.parse(LS['buddy4-show']||'{}');for(const v in views)for(const k in views[v])if(o[v]&&k in o[v])views[v][k]=o[v][k]?1:0}catch(e){}
@@ -383,9 +454,16 @@ function frame(){requestAnimationFrame(frame);tick()}
 function tick(){
   const t=now(),dt=Math.min(.05,t-prev);prev=t;const B=buddies[who],ct=calm.matches?0:t;
   inp.heat=Math.max(0,inp.heat-dt*.28);
-  if(inp.click||hands.some(h=>h.k.userData.down))inp.last=t;const idle=t-inp.last,m=mood!=='auto'?mood:(sleepAfter&&idle>sleepAfter)?'sleep':inp.heat>.95?'hype':'';
-  s.hype=ease(s.hype,m==='hype'?1:mood==='auto'?0:0,5,dt);
-  s.sad=ease(s.sad,m==='sad'?1:0,4,dt);s.sleep=ease(s.sleep,m==='sleep'?1:0,2.5,dt);
+  if(inp.click||hands.some(h=>h.k.userData.down)||voice.open>.08||voice.laugh)inp.last=t;const idle=t-inp.last;
+  const chosen=character.chooseMood({manual:mood,asleep:!!sleepAfter&&idle>sleepAfter,voice:voice.on,
+    enabled:voice.enabled,mood:voice.mood,level:voice.level,heat:inp.heat}),m=chosen.mood,level=chosen.level;
+  selectedMood=chosen;
+  s.hype=ease(s.hype,m==='hype'?level:0,5,dt);
+  s.sad=ease(s.sad,m==='sad'?level:0,4,dt);s.sleep=ease(s.sleep,m==='sleep'?1:0,2.5,dt);
+  for(const k of ['happy','angry','surprised'])expression[k]=settle(expression[k],m===k?level:0,dt);
+  expression.hype=settle(expression.hype,voice.on&&voice.enabled&&voice.mood==='hype'&&m==='hype'?level:0,dt);
+  expression.lift=settle(expression.lift,Math.min(1,Math.max(voice.open,voice.laugh?voice.laughLevel:0,expression.happy,expression.hype,expression.angry,expression.surprised)*4)*.09,dt);
+  expression.brows=settle(expression.brows,(voice.on||['happy','angry','surprised'].includes(mood))&&m!=='neutral'&&m!=='sleep'?level:0,dt);
   const typing=t-inp.kt<.9&&t-inp.mt>.45,mousing=t-inp.mt<1.4;
   // keys
   allKeys.forEach(k=>{const u=k.userData;u.p=ease(u.p,u.down,u.down?45:14,dt);k.position.y=u.y-u.p*.085;k.material.color.copy(u.base).lerp(HOT,u.p*.8);u.top.color.copy(u.tb).lerp(HOT,u.p)});
@@ -424,22 +502,114 @@ function tick(){
   C.ears.forEach((e,i)=>{const q=i?1:-1;e.rotation.x=(ct*.23+i*.4)%1>.95?.25:0;e.rotation.z=-q*(.3+s.sad*.35+s.sleep*.15)});
   C.eyes.forEach(e=>{e.scale.y=ease(e.scale.y,s.sleep>.5||(ct*.19)%1>.97?.1:1,18,dt);const w=ease(e.userData.p.scale.x,inp.click||s.hype>.4||oops>.3?1.9:1,10,dt);e.userData.p.scale.x=w;const shut2=e.scale.y<.35;e.visible=!shut2;e.userData.zz.visible=shut2});
   hop=calm.matches?0:Math.abs(Math.sin(t*7))*.12*s.hype;
-  B.tick(ct,dt,s);const br=Math.sin(ct*1.5)*.012;B.h.scale.set(1+s.sleep*.03-br,1-s.sleep*.05+br,1);
+  B.tick(ct,dt,s);const br=Math.sin(ct*(voice.on?1.5-s.sad*.6:1.5))*.012;B.h.scale.set(1+s.sleep*.03-br,1-s.sleep*.05+br,1);
   B.g.position.set(look.x*.3,B.y+(fan.M.visible?.36:0)+hop-nod*.08,-1.25);
   // clumsy bits: glasses slide while typing, then get pushed back up
   oops*=Math.exp(-dt*2.6);mug.rotation.z=Math.sin(oops*18)*oops*.16;
   if(push>0){push-=dt;if(push<.45)slip=ease(slip,0,16,dt);}else if(slip>.55&&t-inp.kt>.55&&!hands[0].k.userData.down&&s.sleep<.3)push=.95;
-  const sl=Math.min(1,Math.max(slip,s.sleep*.8,s.sad*.3));B.glasses.position.y=ease(B.glasses.position.y,B.gy-sl*.09,14,dt);B.glasses.rotation.z=ease(B.glasses.rotation.z,-.03-sl*.08-oops*.08,14,dt);B.glasses.rotation.x=sl*.12;
+  const sl=Math.min(1,Math.max(slip,s.sleep*.8,s.sad*.3));B.glasses.position.y=ease(B.glasses.position.y,B.gy+expression.lift-sl*.09,14,dt);B.glasses.rotation.z=ease(B.glasses.rotation.z,-.03-sl*.08-oops*.08,14,dt);B.glasses.rotation.x=sl*.12;
   cloud.visible=s.sad>.03;cloud.scale.setScalar(Math.max(.001,s.sad));cloud.position.set(B.g.position.x-1.25+Math.sin(ct)*.08,3.05,-.9);
   drops.forEach(d=>{const f=(ct*1.2+d.userData.o)%1;d.position.set(d.userData.x,-.35-f*1.1,0)});
   zs.forEach((z,i)=>{const f=(ct*.28+i/3)%1;z.visible=s.sleep>.5;z.position.set(1.35+f*.7+Math.sin(f*7)*.1,1.9+f*1.3,-.6);z.scale.setScalar(.18+f*.32);z.material.opacity=Math.min(1,f*5,(1-f)*3)});
   if(!over)wet.forEach(w=>{w.position.y=1.05-2.1*((ct*.7+w.userData.o)%1)});
   // face
-  blink-=dt;if(blink<-.13)blink=2+Math.random()*3.5;const shut=Math.max(blink<0?1:0,s.sleep>.6?1:0);
+  blink-=dt;if(blink<-.13)blink=2+Math.random()*3.5;const shut=Math.max(blinks&&blink<0?1:0,s.sleep>.6?1:0);
   B.eyes.forEach((e,i)=>{const l=e.userData.lid,o=shut?.12:1-s.sad*.2;e.scale.y=ease(e.scale.y,l?(shut?.3:1):o,30,dt);
-    e.rotation.z=(i?-1:1)*(s.sad*.12+(l?.34:0));if(l){const drop=shut?-.2:s.hype>.35||oops>.35?.2:.03-s.sad*.045+Math.sin(ct*.7)*.012;l.position.y=ease(l.position.y,drop,12,dt);l.visible=l.position.y<.17}});
+    e.rotation.z=(i?-1:1)*(s.sad*.12+(l?.34:0)-expression.happy*.34-expression.surprised*.34-expression.angry*.7);if(l){const drop=shut?-.2:s.hype>.35||oops>.35?.2:.03-s.sad*.045+Math.sin(ct*.7)*.012;l.position.y=ease(l.position.y,drop+(shut?0:-expression.angry*.1+expression.surprised*.2+expression.happy*.24),12,dt);l.visible=l.position.y<.17}});
   const face=s.hype>.4||oops>.35?'open':s.sad>.4?'frown':'smile';for(const k in B.m)B.m[k].visible=k===face;
-  ren.render(scene,cam)}
+  animateVoice(B,t,dt,shut);
+  buddy.render()}
+function settle(a,b,dt,k=16){const n=ease(a,b,k,dt);return Math.abs(n-b)<.0001?b:n}
+function animateVoice(B,t,dt,shut){
+  const {happy,hype,angry,surprised,lift}=expression,still=voiceCalm.matches;
+  voice.mouth=settle(voice.mouth,voice.open,dt,50);
+  voice.chuckle=settle(voice.chuckle,voice.laugh?voice.laughLevel:0,dt);
+  const laugh=voice.chuckle,grinning=Math.max(happy,hype,laugh),speaking=voice.mouth>.08;
+  const opening=Math.max(voice.mouth,laugh*.95,hype*.9,surprised*.8,angry*.7,happy*.25);
+  voice.talk=settle(voice.talk,Math.max(voice.open,laugh),dt,22);
+  voice.follow=settle(voice.follow,voice.talk,dt,7);
+  voice.tilt=settle(voice.tilt,voice.open>.08?Math.sin(voice.phrase*2.4)*.045:0,dt,6);
+  V.root.visible=opening>.001||expression.brows>.001;
+  const weights=speaking?voice.v:surprised>.01?[0,0,0,0,1]:[0,.25,0,.75,0];
+  const shape=character.blendMouth(opening,weights);
+  const grin=grinning>.02&&angry<.02&&surprised<.02,grit=angry>.02&&!speaking;
+  if(!speaking){
+    if(surprised>.01){shape.width=.17*Math.sqrt(surprised);shape.height=shape.width}
+    else if(grit){shape.width=.28*Math.sqrt(angry);shape.height=.07*Math.sqrt(angry)}
+    else if(grin){shape.width=.27*Math.sqrt(grinning);shape.height=Math.max(.065*happy,.19*Math.max(hype,laugh))/grinning*Math.sqrt(grinning)}
+  }
+  V.mouth.visible=opening>.08;V.mouth.scale.set(Math.max(.001,shape.width),Math.max(.001,shape.height),.22);
+  B.h.position.y=lift*4/3;
+  V.cavity.visible=!grin&&!grit;V.grin.visible=grin;V.grit.visible=grit;
+  V.teeth.visible=!grin&&!grit&&(shape.teeth>.12||angry>.1);
+  V.tongue.visible=!grit&&(grin||shape.tongue>.12&&surprised<.01);
+  if(V.mouth.visible)for(const k in B.m)B.m[k].visible=false;
+  V.brows.forEach((b,i)=>{const q=i?1:-1;b.visible=expression.brows>.01;
+    b.position.y=.36+lift+surprised*.23+s.sad*.035+happy*.025-angry*.065;
+    b.rotation.z=q*(angry*.48-s.sad*.40+surprised*.06);b.scale.y=.8+expression.brows*.4;
+  });
+  const happyArcs=happy>.6?(still||Math.sin(t*1.7)>-.65):happy>.2&&!still&&Math.sin(t*1.7)>.65;
+  V.arcs.forEach((a,i)=>{a.visible=laugh>.05||happyArcs&&!shut;a.position.y=.035+lift;
+    a.scale.set(.85+Math.max(happy,laugh)*.15,.65+Math.max(happy,laugh)*.15,1);
+    const round=V.roundEyes[i];round.visible=surprised>.05&&!shut;round.position.y=.02+lift;
+    round.scale.setScalar(.85+surprised*.15);round.userData.pupil.scale.setScalar(1.35-surprised*.6);
+    B.eyes[i].visible=!a.visible&&!round.visible;B.eyes[i].position.y=V.baseEyes[i].y+lift;
+    const lower=V.lowerLids[i];lower.visible=happy>.05&&!a.visible&&!shut;lower.position.y=-.14+lift+happy*.045;
+    lower.scale.y=happy;
+  });
+  fan.bags.forEach(b=>b.visible=Math.max(happy,hype,laugh,surprised)<.05);
+  B.underEyes.forEach((line,i)=>{line.visible=Math.max(happy,hype,laugh,surprised)<.05;line.position.y=V.baseUnderEyes[i].y+lift});
+  V.cheeks.forEach(c=>{c.visible=happy>.02||laugh>.02;c.scale.setScalar(Math.max(.001,Math.sqrt(Math.max(happy,laugh))));c.position.y=-.13+lift+happy*.04});
+  V.puff.visible=angry>.1;V.puff.scale.setScalar(Math.max(.001,Math.sqrt(angry)));
+  V.puff.position.x=['lantern','nightcap'].includes(wearing)?1.98:1.55;
+  V.steam.forEach((p,i)=>{const f=still?i/3:(t*.9+i/3)%1;p.position.set(f*.55,.12+f*.6,0);p.scale.setScalar(.6+f*.5)});
+  if(!still){
+    B.h.rotation.x+=voice.talk*.10-voice.follow*.065-laugh*.14;
+    B.h.rotation.z+=voice.tilt+happy*Math.sin(t*1.8)*.025+angry*Math.sin(t*25)*.018;
+    B.g.position.y+=laugh*Math.sin(t*Math.PI*10)*.045;
+    B.g.position.x+=voice.follow*.035+happy*Math.sin(t*1.8-.3)*.015;
+    B.glasses.position.y+=surprised*Math.sin(t*13)*.018;
+    const jump=Math.sin(Math.min(1,Math.max(0,(t-surpriseAt)/.42))*Math.PI)*surprised;
+    B.g.position.y+=jump*.25;B.g.position.z-=jump*.24;
+  }
+  B.g.position.z+=angry*.14-surprised*.07;
+  B.h.rotation.x+=angry*.10;
+  B.g.scale.y+=laugh*.025;
+  C.ears.forEach((e,i)=>{e.rotation.z+=(i?1:-1)*angry*.45;e.rotation.x-=angry*.25});
+  C.head.rotation.y=C.head.rotation.y*(1-surprised)+surprised*-.28;C.head.rotation.x-=surprised*.06;
+  if(V.mouth.visible)placeVoiceMouth(B,shape);
+}
+function placeVoiceMouth(B,shape){
+  B.g.updateMatrixWorld(true);cam.updateMatrixWorld(true);
+  const point=V.point,clip=V.clip.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse).multiply(B.h.matrixWorld),e=clip.elements;
+  const project=(x,y,z)=>point.set(x,y,z).applyMatrix4(B.h.matrixWorld).project(cam);
+  const left=project(-shape.width,-.3,V.mouth.position.z).x,right=project(shape.width,-.3,V.mouth.position.z).x;
+  const pad=8/ren.domElement.height;
+  let collarTop=-Infinity;
+  const collar=fan.M.children[1],positions=collar.geometry.attributes.position;
+  for(let i=0;i<positions.count;i++){
+    if(positions.getZ(i)<0)continue;
+    point.fromBufferAttribute(positions,i).applyMatrix4(collar.matrixWorld).project(cam);
+    if(point.x>=left-pad&&point.x<=right+pad)collarTop=Math.max(collarTop,point.y);
+  }
+  let bridgeBottom=Infinity;
+  for(const x of [-.1,0,.1]){
+    V.bridgePoint.set(x,-.036,.06).applyMatrix4(B.glasses.matrixWorld).project(cam);
+    bridgeBottom=Math.min(bridgeBottom,V.bridgePoint.y);
+  }
+  // Invert projection along the mouth plane, allowing for the current head tilt and camera angle.
+  const localY=(y,x,z)=>(e[1]*x+e[9]*z+e[13]-y*(e[3]*x+e[11]*z+e[15]))/(y*e[7]-e[5]);
+  let floor=-Infinity,ceiling=Infinity;
+  for(const x of [-shape.width-.025,shape.width+.025])for(const z of [V.mouth.position.z,V.mouth.position.z+.09]){
+    floor=Math.max(floor,localY(collarTop+pad,x,z)+.025);
+    ceiling=Math.min(ceiling,localY(bridgeBottom-pad,x,z)-.025);
+  }
+  const placed=character.placeMouth(shape.height,floor,ceiling);
+  V.mouth.visible=placed.height>.01;V.mouth.position.y=placed.bottom;V.mouth.scale.y=Math.max(.001,placed.height);
+  for(const mode of [V.grin,V.grit]){const rim=mode.children[0],edge=.014/Math.max(.001,placed.height);
+    rim.scale.set(1+.018/Math.max(.001,shape.width),1+edge,1);rim.position.y=-edge;
+  }
+}
 // ---- desktop app bridge. Protocol: docs/SPEC.md
 const blocks=allKeys; // index = block id, in the order the put() calls create them
 buddy.move=(dx,dy)=>{inp.x=Math.max(-1,Math.min(1,inp.x+dx*.0022*sens));inp.y=Math.max(-1,Math.min(1,inp.y+dy*.0022*sens));inp.mt=inp.last=now()};
@@ -448,16 +618,58 @@ let tracking=false,ambient='rest',sleepAfter=STREAM?0:9,sens=1;
 // with tracking off, 'pretend' types and flicks on its own; any tracking switch stops it
 function applyAmbient(){setDemo(!tracking&&ambient==='pretend')}
 buddy.apply=c=>{if(c.colors!==undefined)palette=c.colors||{};if(c.wear)setWear(c.wear);if(c.mood)setMood(c.mood);if(c.scene)setScene(c.scene);
+  if(c.voiceMood!==undefined)voice.enabled=!!c.voiceMood;
   if(c.sleepAfter!==undefined)sleepAfter=c.sleepAfter;if(c.sensitivity!==undefined)sens=c.sensitivity;if(c.ambient)ambient=c.ambient;applyAmbient();
   if(c.show){Object.assign(show,c.show);paint();parts();fit()}if(c.slant!==undefined){slant.value=c.slant;turn()}dye()};
 buddy.release=release;
+buddy.render=()=>ren.render(scene,cam);
+// Local rendering tools use the same scene and camera as OBS, without a second character model.
+buddy.picture=()=>{
+  ren.render(scene,cam);scene.updateMatrixWorld(true);
+  const project=box=>{const points=[];for(const x of [box.min.x,box.max.x])for(const y of [box.min.y,box.max.y])for(const z of [box.min.z,box.max.z]){
+    const p=new T.Vector3(x,y,z).project(cam);points.push([(p.x+1)*ren.domElement.width/2,(1-p.y)*ren.domElement.height/2]);}
+    return {x:Math.min(...points.map(p=>p[0])),y:Math.min(...points.map(p=>p[1])),
+      right:Math.max(...points.map(p=>p[0])),bottom:Math.max(...points.map(p=>p[1]))};
+  };
+  const worldBounds=o=>{const box=new T.Box3();o.traverseVisible(n=>{if(n.geometry){
+    if(!n.geometry.boundingBox)n.geometry.computeBoundingBox();box.union(n.geometry.boundingBox.clone().applyMatrix4(n.matrixWorld));
+  }});return box};
+  const bounds=o=>project(worldBounds(o));
+  const B=buddies.mope,face=project(new T.Box3(new T.Vector3(-1.65,-.4,-1.2),new T.Vector3(1.65,1.5,1.5)).applyMatrix4(B.h.matrixWorld));
+  const frame=[];B.glasses.traverse(o=>{if(o.isMesh&&o.geometry.type==='TorusGeometry'){
+    const p=o.geometry.attributes.position,a=o.geometry.index;
+    for(let i=0;i<a.count;i+=6){const box=new T.Box3();for(let j=i;j<Math.min(i+6,a.count);j++)box.expandByPoint(new T.Vector3().fromBufferAttribute(p,a.getX(j)).applyMatrix4(o.matrixWorld));frame.push(project(box))}
+  }});
+  const collar=bounds(fan.M.children[1]),hood=wearing==='hoodie'?bounds(hats.hoodie):null;
+  const features={mouth:V.root.visible&&V.mouth.visible?bounds(V.mouth):null,brows:V.brows.filter(b=>V.root.visible&&b.visible).map(bounds)};
+  const overlaps=(a,b)=>a.x<b.right&&a.right>b.x&&a.y<b.bottom&&a.bottom>b.y;
+  const checks=[];for(const [name,list] of [['mouth',[features.mouth].filter(Boolean)],['brows',features.brows]])for(const rect of list){
+    checks.push({feature:name,obstacle:'glasses frame',overlap:frame.some(b=>overlaps(rect,b))});
+    checks.push({feature:name,obstacle:'collar',overlap:overlaps(rect,collar)});
+    if(hood)checks.push({feature:name,obstacle:'hood',overlap:overlaps(rect,hood)});
+  }
+  const body=worldBounds(B.g);for(const hand of B.hands)if(hand.visible)body.union(worldBounds(hand));
+  return {image:ren.domElement.toDataURL('image/png'),face,body:project(body),features,
+    checks,checkMethod:'Projected bounding boxes; hood includes the opening, so overlap requires visual review.',
+    colors:{brow:V.brows[0].children[1].material.color.getHexString(),cheek:V.cheeks[0].material.color.getHexString()},
+    pose:{mouth:voice.mouth,mood:voice.mood,level:voice.level,laugh:voice.chuckle,selected:selectedMood,sleep:s.sleep,
+      headY:B.h.position.y,headRoll:B.h.rotation.z,bodyX:B.g.position.x,
+      tilt:voice.tilt,follow:voice.follow,held:allKeys.filter(k=>k.userData.down).length}};
+};
+buddy.message=m=>{
+  if(m.t==='mouth')buddy.mouth(m.open,m.v);else if(m.t==='mood')buddy.voiceMood(m.mood,m.level);
+  else if(m.t==='laugh')buddy.laugh(m.on);else if(m.t==='hush')buddy.hush();
+  else if(m.t==='move')buddy.move(m.dx,m.dy);else if(m.t==='click')buddy.click(m.down);else if(m.t==='block')buddy.block(m.id,m.down);
+  else if(m.t==='config')buddy.apply(m);else if(m.t==='release')release();
+  else if(m.t==='state'){if(m.voice===false)buddy.hush();const next=!!(m.kb||m.mouse);if(next!==tracking){tracking=next;applyAmbient()}}
+};
 if(STREAM){setScene('over');
   // locked-cursor games only report movement, so the paw drifts home between flicks
   setInterval(()=>{if(now()-inp.mt>.12){inp.x*=.93;inp.y*=.93}},33);
   let wait=500;const join=()=>{const ws=new WebSocket(`ws://${location.host}/ws?token=${encodeURIComponent(query.get('token')||'')}`);
-    ws.onopen=()=>wait=500;ws.onclose=()=>{release();setTimeout(join,wait);wait=Math.min(5000,wait*2)};
+    ws.onopen=()=>wait=500;ws.onclose=()=>{release();buddy.hush();setTimeout(join,wait);wait=Math.min(5000,wait*2)};
     ws.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch(_){return}
-      if(m.t==='move')buddy.move(m.dx,m.dy);else if(m.t==='click')buddy.click(m.down);else if(m.t==='block')buddy.block(m.id,m.down);else if(m.t==='config')buddy.apply(m);else if(m.t==='release')release();else if(m.t==='state'){tracking=!!(m.kb||m.mouse);applyAmbient()}}};
+      buddy.message(m)}};
   if(location.protocol.startsWith('http')&&!window.MOPE_EXPORT)join();if(window.MOPE_EXPORT)buddy.apply(window.MOPE_EXPORT)}
 fit();if(!calm.matches&&!STREAM)setDemo(true);frame();
 }

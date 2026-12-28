@@ -1,0 +1,210 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import vm from 'node:vm';
+import test from 'node:test';
+import { navigate, runShots } from '../tools/shots.mjs';
+
+const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const exec = promisify(execFile);
+const context = { window: {} };
+vm.runInNewContext(await readFile(path.join(repo, 'overlay/options.js'), 'utf8'), context);
+const { chooseMood, blendMouth, placeMouth } = context.window.MOPE_CHARACTER;
+const plain = value => JSON.parse(JSON.stringify(value));
+const choose = value => plain(chooseMood(value));
+
+test('pure: manual, sleep, voice, keyboard and neutral priority', () => {
+  const angry = { voice: true, mood: 'angry', level: .5, heat: 1.2 };
+  assert.deepEqual(choose(angry), { mood: 'angry', level: .5 });
+  assert.deepEqual(choose({ ...angry, asleep: true }), { mood: 'sleep', level: 1 });
+  for (const manual of ['neutral', 'happy', 'angry', 'surprised', 'sad', 'hype', 'sleep']) {
+    assert.deepEqual(choose({ ...angry, asleep: true, manual }), { mood: manual, level: 1 });
+  }
+  for (const override of [{ voice: false }, { enabled: false }, { mood: 'neutral' }, { level: 0 }]) {
+    assert.deepEqual(choose({ ...angry, ...override }), { mood: 'hype', level: 1 });
+  }
+  assert.deepEqual(choose({ heat: .95 }), { mood: 'neutral', level: 0 });
+  assert.deepEqual(choose({ heat: .951 }), { mood: 'hype', level: 1 });
+});
+
+test('pure: vowel sizes, weighted blending and opening scale', () => {
+  const expected = [[1, 1.2], [1.2, .5], [.5, .6], [1.25, .75], [.75, 1]];
+  for (let i = 0; i < 5; i++) for (const open of [0, .3, .6, 1]) {
+    const shape = blendMouth(open, expected.map((_, j) => +(i === j)));
+    assert.ok(Math.abs(shape.width - expected[i][0] * .19 * open ** .6) < 1e-12);
+    assert.ok(Math.abs(shape.height - expected[i][1] * .2 * open ** .6) < 1e-12);
+  }
+  const mix = blendMouth(.6, [.7, .1, 0, .2, 0]);
+  const a = blendMouth(.6, [1, 0, 0, 0, 0]), b = blendMouth(.6, [0, 1, 0, 0, 0]), c = blendMouth(.6, [0, 0, 0, 1, 0]);
+  assert.ok(Math.abs(mix.width - (.7 * a.width + .1 * b.width + .2 * c.width)) < 1e-12);
+  assert.ok(Math.abs(mix.height - (.7 * a.height + .1 * b.height + .2 * c.height)) < 1e-12);
+  assert.equal(mix.teeth, .1 + .2);
+  assert.equal(mix.tongue, .7 + .2);
+  assert.deepEqual(plain(blendMouth(1, [0, 0, 0, 0, 0])), plain(blendMouth(1, [1, 0, 0, 0, 0])));
+  const quiet = blendMouth(.3, [1, 0, 0, 0, 0]), loud = blendMouth(1, [1, 0, 0, 0, 0]);
+  assert.ok(quiet.width / loud.width > .48, 'quiet speech remains clearly open');
+  assert.ok(quiet.width < loud.width, 'quiet speech remains milder than loud speech');
+});
+
+test('pure: overlay inline scripts parse', async () => {
+  const html = await readFile(path.join(repo, 'overlay/index.html'), 'utf8');
+  for (const [, code] of html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/g)) new vm.Script(code);
+});
+
+test('pure: the opening fits between bridge and collar while retaining its requested height when possible', () => {
+  for (const floor of [-.6, -.45, -.3, -.2]) for (const ceiling of [-.1, 0, .15]) {
+    for (const height of [0, .04, .1, .17, .24]) {
+      const placed = placeMouth(height, floor, ceiling);
+      assert.ok(placed.height <= height);
+      assert.ok(placed.bottom >= floor - 1e-12);
+      assert.ok(placed.bottom + 2 * placed.height <= ceiling + 1e-12);
+      if (height * 2 <= ceiling - floor) assert.equal(placed.height, height);
+    }
+  }
+  assert.equal(placeMouth(.2, .1, 0).height, 0, 'no mouth is drawn when the skin band is occluded');
+});
+
+test('pure: navigation waits past a complete old document and a destroyed context', async () => {
+  const document = () => {
+    const page = vm.createContext({ document: { readyState: 'complete' }, buddy: {} });
+    page.window = page;
+    return page;
+  };
+  let page = document(), started = false, polls = 0;
+  await navigate({
+    async call(method) {
+      assert.equal(method, 'Page.navigate'); started = true;
+      return { result: { loaderId: 'new' } };
+    },
+    async evalJs(code) {
+      if (started) {
+        polls++;
+        if (polls === 2) throw new Error('Execution context was destroyed.');
+        if (polls === 3) page = document();
+      }
+      return vm.runInContext(code, page);
+    },
+  }, 'http://127.0.0.1/new');
+  assert.equal(polls, 3, 'old readyState must not satisfy navigation');
+});
+
+const socketStub = `window.__sockets=[];window.WebSocket=class {
+  constructor(){window.__sockets.push(this)}
+  send(){} close(){this.onclose?.()}
+};`;
+
+async function exercise({ evalJs, call, origin, navigate }) {
+  async function load(reduced = false) {
+    await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: reduced ? 'reduce' : 'no-preference' }] });
+    await navigate(`${origin}/?stream`);
+  }
+  const image = () => evalJs('buddy.picture().image');
+  const voiceOn = `buddy.message({t:'mouth',open:1,v:[.7,.1,0,.2,0]});
+    buddy.message({t:'mood',mood:'angry',level:1});buddy.message({t:'laugh',on:true});`;
+  // Each reset takes the real socket/message route; compare to a fresh page at the same clock time.
+  for (const reset of ["buddy.message({t:'hush'})", "buddy.message({t:'state',kb:false,mouse:false,voice:false})", 'window.__sockets[0].close()']) {
+    await load();
+    await evalJs('window.__advance(1000);window.__advance(10000)');
+    const baseline = await image();
+    await load();
+    await evalJs(`${voiceOn}window.__advance(1000);${reset};window.__advance(10000);`);
+    assert.equal(await image(), baseline, `${reset} must settle to the voice-off picture`);
+    const pose = await evalJs('buddy.picture().pose');
+    assert.equal(pose.mouth, 0); assert.equal(pose.laugh, 0); assert.equal(pose.mood, 'neutral');
+    assert.equal(pose.headY, 0); assert.equal(pose.tilt, 0); assert.equal(pose.follow, 0);
+  }
+  await load();
+  await evalJs(`buddy.block(0,true);${voiceOn}window.__sockets[0].close();window.__advance(1500)`);
+  assert.equal(await evalJs('buddy.picture().pose.held'), 0, 'socket close releases keys too');
+  await load();
+  await evalJs(`buddy.block(0,true);${voiceOn}buddy.message({t:'hush'});window.__advance(1500)`);
+  assert.equal(await evalJs('buddy.picture().pose.held'), 1, 'hush preserves typing');
+  await load();
+  await evalJs(`buddy.message({t:'state',kb:true,mouse:false,voice:true});buddy.block(0,true);${voiceOn}
+    buddy.message({t:'state',kb:true,mouse:false,voice:false});window.__advance(1500)`);
+  assert.equal(await evalJs('buddy.picture().pose.held'), 1, 'a voice-only state change preserves typing');
+  const fallAsleep = "buddy.render=()=>{};buddy.apply({sleepAfter:1});buddy.message({t:'state',kb:true,mouse:false,voice:true});window.__advance(6000)";
+  await load(true);
+  await evalJs(`${fallAsleep};buddy.click(1);window.__advance(2000)`);
+  const activityPose = await evalJs('buddy.picture().pose');
+  await load(true);
+  await evalJs(fallAsleep);
+  assert.equal(await evalJs('buddy.picture().pose.selected.mood'), 'sleep');
+  const sleeping = await image();
+  await evalJs('buddy.mouth(.8,[1,0,0,0,0]);window.__advance(2000)');
+  assert.notEqual(await image(), sleeping, 'speech wakes the sleeping character');
+  assert.ok((await evalJs('buddy.picture().pose.headY')) > 0);
+  assert.equal(await evalJs('buddy.picture().pose.selected.mood'), 'neutral');
+  assert.ok((await evalJs('buddy.picture().pose.sleep')) < .01, 'speech clears the sleep blend');
+  const speechPose = await evalJs('buddy.picture().pose');
+  // Waking retains a small sleep blend. Compare against a non-voice wake at the same frame steps.
+  assert.ok(Math.abs(speechPose.headRoll - activityPose.headRoll) < 1e-6, 'reduced motion suppresses phrase tilting');
+  assert.ok(Math.abs(speechPose.bodyX - activityPose.bodyX) < 1e-6, 'reduced motion suppresses body follow-through');
+  await evalJs('buddy.hush();buddy.apply({sleepAfter:0});window.__advance(4000)');
+  const neutral = await image();
+  for (const mood of ['happy', 'hype', 'angry', 'sad', 'surprised']) {
+    await evalJs(`buddy.hush();buddy.voiceMood(${JSON.stringify(mood)},1);window.__advance(2000)`);
+    assert.notEqual(await image(), neutral, `${mood} visibly differs from neutral`);
+    assert.equal(await evalJs('buddy.picture().pose.selected.mood'), mood);
+  }
+  await evalJs("buddy.voiceMood('angry',.5);buddy.apply({voiceMood:0});window.__advance(2000)");
+  assert.equal(await evalJs('buddy.picture().pose.selected.mood'), 'neutral', 'voiceMood disables automatic emotion');
+  await evalJs("buddy.apply({voiceMood:1,colors:{skin:'#aabbcc',hair:'#123456'}});window.__advance(1000)");
+  assert.deepEqual(await evalJs('buddy.picture().colors'), { brow: '123456', cheek: 'b6abff' }, 'new hair and skin parts follow their palette');
+  await evalJs('buddy.apply({colors:{}})');
+  for (const mood of ['neutral', 'happy', 'angry', 'surprised']) {
+    await evalJs(`buddy.hush();buddy.apply({mood:${JSON.stringify(mood)}});window.__advance(2000)`);
+    if (mood !== 'neutral') assert.notEqual(await image(), neutral, `${mood} works without voice`);
+  }
+  await evalJs("buddy.apply({mood:'auto'});buddy.hush();window.__advance(3000)");
+  const mouths = [], mouthBounds = [];
+  for (let i = 0; i < 5; i++) {
+    await evalJs(`buddy.mouth(1,${JSON.stringify([0, 0, 0, 0, 0].map((_, j) => +(j === i)))});window.__advance(64)`);
+    assert.ok((await evalJs('buddy.picture().pose.mouth')) > .95, 'opening eases quickly');
+    await evalJs('window.__advance(448)');
+    mouths.push(await image());
+    const rect = await evalJs('buddy.picture().features.mouth');
+    assert.ok(rect, 'the voice mouth is visible');
+    mouthBounds.push({ width: rect.right - rect.x, height: rect.bottom - rect.y });
+  }
+  assert.equal(new Set(mouths).size, 5, 'all five vowels render differently');
+  assert.ok(mouthBounds[0].height > mouthBounds[1].height * 1.5, 'aa is taller than ih');
+  assert.ok(mouthBounds[1].width > mouthBounds[2].width * 1.8, 'ih is wider than ou');
+  assert.ok(mouthBounds[4].height > mouthBounds[2].height * 1.3, 'oh is taller than ou');
+  await evalJs('buddy.mouth(0,[1,0,0,0,0]);window.__advance(64)');
+  assert.ok((await evalJs('buddy.picture().pose.mouth')) < .05, 'closing does not mask consonants');
+  await evalJs('buddy.hush();buddy.mouth(NaN,[1,0,0,0,0]);buddy.mouth(1,[1,1,1,1,1]);buddy.voiceMood("invalid",1);buddy.laugh("yes");window.__advance(3000)');
+  assert.equal(await evalJs('buddy.picture().pose.mouth'), 0, 'invalid messages are ignored');
+  assert.deepEqual(await evalJs('window.__errs'), [], 'no page errors in character scenarios');
+}
+
+test('browser: all voice-off outfits and scenes match cc92a98; resets and expressions work', { timeout: 60_000 }, async t => {
+  const temp = await mkdtemp(path.join(os.tmpdir(), 'mope-character-'));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  // Archive the named baseline into this task's temporary directory, never the other live checkout.
+  const { stdout: archive } = await exec('git', ['archive', 'cc92a98', 'overlay'], { cwd: repo, encoding: 'buffer', maxBuffer: 8 * 1024 * 1024 });
+  const tar = path.join(temp, 'baseline.tar');
+  await writeFile(tar, archive);
+  await exec('tar', ['-xf', tar, '-C', temp]);
+  const specs = [];
+  for (const query of ['?stream', '']) {
+    let first = true;
+    for (const scene of context.window.MOPE_OPTIONS.scene) for (const wear of context.window.MOPE_OPTIONS.wear) {
+      specs.push({ name: `${query ? 'stream' : 'playground'}-${scene}-${wear}`, query,
+        reuse: !first, advance: first ? 1500 : 16,
+        js: `buddy.apply(${JSON.stringify({ wear, scene, mood: 'auto', ambient: 'rest', sleepAfter: 0 })})` });
+      first = false;
+    }
+  }
+  const before = path.join(temp, 'before'), after = path.join(temp, 'after');
+  await Promise.all([
+    runShots(before, specs, { root: path.join(temp, 'overlay'), initScript: socketStub }),
+    runShots(after, specs, { initScript: socketStub, finish: exercise }),
+  ]);
+  for (const { name } of specs) assert.deepEqual(await readFile(path.join(after, name + '.png')),
+    await readFile(path.join(before, name + '.png')), `voice-off pixels changed: ${name}`);
+});

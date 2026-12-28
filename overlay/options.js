@@ -45,8 +45,33 @@ window.MOPE_OPTIONS = {
     lantern: ['lantern.main', 'lantern.trim'],
   },
   wear: ['shu', 'none', 'hoodie', 'beanie', 'nightcap', 'headset', 'aviator', 'catcap', 'lantern'],
-  mood: ['auto', 'sad', 'hype', 'sleep'],
+  mood: ['auto', 'neutral', 'happy', 'angry', 'surprised', 'sad', 'hype', 'sleep'],
   scene: ['over', 'shop', 'room', 'clean'],
   sceneLabels: { over: 'Transparent', shop: 'Workshop', room: 'Bedroom', clean: 'Plain' },
   ambient: ['rest', 'pretend'],
+};
+
+// Shared by the renderer and plain Node tests. Voice input contains derived numbers only.
+window.MOPE_CHARACTER = {
+  moods: ['neutral', 'happy', 'hype', 'angry', 'sad', 'surprised'],
+  chooseMood({ manual = 'auto', asleep = false, voice = false, enabled = true,
+    mood = 'neutral', level = 0, heat = 0 }) {
+    if (manual !== 'auto') return { mood: manual, level: 1 };
+    if (asleep) return { mood: 'sleep', level: 1 };
+    if (voice && enabled && mood !== 'neutral' && level > 0) return { mood, level };
+    return { mood: heat > .95 ? 'hype' : 'neutral', level: heat > .95 ? 1 : 0 };
+  },
+  blendMouth(open, weights) {
+    const sizes = [[1, 1.2], [1.2, .5], [.5, .6], [1.25, .75], [.75, 1]];
+    const sum = weights.reduce((a, b) => a + b, 0);
+    const v = sum > 0 ? weights.map(n => n / sum) : [1, 0, 0, 0, 0];
+    const amount = open ** .6;
+    return { width: .19 * amount * v.reduce((n, w, i) => n + w * sizes[i][0], 0),
+      height: .2 * amount * v.reduce((n, w, i) => n + w * sizes[i][1], 0),
+      teeth: v[1] + v[3], tongue: v[0] + v[3] };
+  },
+  placeMouth(height, floor, ceiling) {
+    const fitted = Math.min(height, Math.max(0, (ceiling - floor) / 2));
+    return { height: fitted, bottom: Math.max(floor, Math.min(-.26 - fitted, ceiling - 2 * fitted)) };
+  },
 };
