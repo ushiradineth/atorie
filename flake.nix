@@ -31,15 +31,25 @@
           mingw = pkgs.pkgsCross.mingwW64.stdenv.cc;
           # Rust's windows-gnu std links -lpthread, which the mingw runtime lacks
           pthreads = pkgs.pkgsCross.mingwW64.windows.pthreads;
+          browsers = pkgs.playwright-driver.browsers.override {
+            withFirefox = false;
+            withWebkit = false;
+            withFfmpeg = false;
+            withChromium = false;
+            withChromiumHeadlessShell = true;
+          };
         in
         {
           default = pkgs.mkShell {
             # prefixed x86_64-w64-mingw32-* tools only (dlltool for the windows-sys crates);
             # no unprefixed ld, ar or cc, so the macOS toolchain is unchanged
-            packages = [ rust pkgs.nodejs_24 mingw.bintools ];
+            packages = [ rust pkgs.nodejs_24 mingw.bintools browsers ];
             CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER = "${mingw}/bin/x86_64-w64-mingw32-gcc";
             CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS = "-L native=${pthreads}/lib";
             shellHook = ''
+              if [ -z "''${CHROME:-}" ]; then
+                export CHROME="$(${pkgs.findutils}/bin/find -L ${browsers} -type f -name chrome-headless-shell -print -quit)"
+              fi
               echo "mope shell: $(rustc --version), node $(node --version)"
             '';
           };

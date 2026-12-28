@@ -44,12 +44,12 @@ const FAKE_CLOCK = `(() => {
   };
 })();`;
 
-function serve() {
+function serve(rootDir = root) {
   return new Promise(resolve => {
     const server = http.createServer(async (req, res) => {
       const { pathname } = new URL(req.url, 'http://127.0.0.1');
-      const file = path.resolve(root, '.' + (pathname === '/' ? '/index.html' : decodeURIComponent(pathname)));
-      if (!file.startsWith(root + path.sep)) return res.writeHead(403).end();
+      const file = path.resolve(rootDir, '.' + (pathname === '/' ? '/index.html' : decodeURIComponent(pathname)));
+      if (!file.startsWith(rootDir + path.sep)) return res.writeHead(403).end();
       let body;
       try { body = await readFile(file); } catch { return res.writeHead(404).end(); }
       res.writeHead(200, { 'content-type': types[path.extname(file)] || 'application/octet-stream' }).end(body);
@@ -58,16 +58,32 @@ function serve() {
   });
 }
 
-async function main() {
-  const [outDir, ...specs] = process.argv.slice(2);
+export async function navigate({ call, evalJs }, url) {
+  // readyState alone can still describe the previous document after Page.navigate returns.
+  await evalJs('window.__mopeLeaving = true');
+  const response = await call('Page.navigate', { url });
+  if (response.result.errorText) throw new Error(`navigation failed: ${response.result.errorText}`);
+  for (let i = 0; i < 200; i++) {
+    try {
+      if (await evalJs('!window.__mopeLeaving && document.readyState === "complete" && !!window.buddy')) return;
+    } catch (error) {
+      if (!/Execution context was destroyed|Cannot find context/.test(error.message)) throw error;
+    }
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  throw new Error(`new character document did not load: ${url}`);
+}
+
+export async function runShots(outDir, specs, options = {}) {
   if (!outDir || !specs.length) throw new Error('usage: node tools/shots.mjs <outDir> name|query|js ...');
   if (!chromePath) throw new Error('no Chrome-family browser found; set CHROME to its executable');
   await mkdir(outDir, { recursive: true });
-  const server = await serve();
+  const server = await serve(options.root);
   const port = server.address().port;
   const profile = await mkdtemp(path.join(os.tmpdir(), 'mope-shots-'));
   const chrome = spawn(chromePath, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
-    '--window-size=1100,760', '--hide-scrollbars', '--force-device-scale-factor=1', 'about:blank'], { stdio: 'ignore' });
+    '--window-size=1100,760', '--hide-scrollbars', '--force-device-scale-factor=1',
+    process.platform === 'darwin' ? '--use-angle=metal' : '--enable-unsafe-swiftshader', 'about:blank'], { stdio: 'ignore' });
   const failures = [];
   let spawnError;
   chrome.on('error', error => { spawnError = error; });
@@ -108,35 +124,48 @@ async function main() {
     // no external requests: the page must render the same whether or not the network is up
     await call('Network.enable');
     await call('Network.setBlockedURLs', { urls: ['https://fonts.googleapis.com/*', 'https://fonts.gstatic.com/*', 'https://cdnjs.cloudflare.com/*'] });
-    await call('Page.addScriptToEvaluateOnNewDocument', { source: FAKE_CLOCK });
+    await call('Page.addScriptToEvaluateOnNewDocument', { source: FAKE_CLOCK + (options.initScript || '') });
     await call('Emulation.setDeviceMetricsOverride', { width: 1100, height: 760, deviceScaleFactor: 1, mobile: false });
     await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+    const records = [];
+    const session = { call, evalJs, origin: `http://127.0.0.1:${port}` };
+    session.navigate = url => navigate(session, url);
     for (const spec of specs) {
-      const [name, query = '', js = ''] = spec.split('|');
+      const parsed = typeof spec === 'string' ? (() => { const [name, query, js] = spec.split('|'); return { name, query, js }; })() : spec;
+      const { name, query = '', js = '', reuse = false, advance = 1500, after = '', capture = true } = parsed;
       pageErrors = [];
-      // clear saved settings so one shot never inherits another's state
-      await call('Storage.clearDataForOrigin', { origin: `http://127.0.0.1:${port}`, storageTypes: 'local_storage' });
-      await call('Page.navigate', { url: `http://127.0.0.1:${port}/${query}` });
-      // scripts wait behind the external font stylesheet, so wait for the document to finish loading
-      for (let i = 0; i < 200 && (await evalJs('document.readyState')) !== 'complete'; i++) await new Promise(r => setTimeout(r, 50));
-      if ((await evalJs('document.readyState')) !== 'complete') throw new Error(`page did not load for ${name}`);
+      if (!reuse) {
+        // clear saved settings so one shot never inherits another's state
+        await call('Storage.clearDataForOrigin', { origin: `http://127.0.0.1:${port}`, storageTypes: 'local_storage' });
+        await session.navigate(`http://127.0.0.1:${port}/${query}`);
+      }
       // setup runs before the first frame, so it changes the animation from the start
       if (js) await evalJs(js);
-      await evalJs('window.__advance(1500)');
+      await evalJs(`window.__advance(${advance})`);
+      const result = after ? await evalJs(after) : undefined;
       const errs = [...pageErrors, ...(await evalJs('window.__errs.join("\\n")')).split('\n').filter(Boolean)];
+      records.push({ name, errors: errs, result });
       if (errs.length) failures.push(`${name}: ${errs.join(' | ')}`);
-      const shot = await call('Page.captureScreenshot', { format: 'png' });
-      await writeFile(path.join(outDir, name + '.png'), Buffer.from(shot.result.data, 'base64'));
-      console.log('wrote', path.join(outDir, name + '.png'));
+      if (capture) {
+        const shot = await call('Page.captureScreenshot', { format: 'png' });
+        await writeFile(path.join(outDir, name + '.png'), Buffer.from(shot.result.data, 'base64'));
+        console.log('wrote', path.join(outDir, name + '.png'));
+      }
     }
+    if (options.finish) await options.finish(session, records);
+    if (options.summary) await writeFile(options.summary, JSON.stringify(records, null, 2));
     ws.close();
+    if (failures.length) throw new Error(`page errors:\n${failures.join('\n')}`);
+    return records;
   } finally {
     chrome.kill();
     server.close();
     await new Promise(r => setTimeout(r, 300));
     await rm(profile, { recursive: true, force: true });
   }
-  if (failures.length) throw new Error(`page errors:\n${failures.join('\n')}`);
 }
 
-main().catch(e => { console.error(e.message); process.exit(1); });
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const [outDir, ...specs] = process.argv.slice(2);
+  runShots(outDir, specs).catch(e => { console.error(e.message); process.exitCode = 1; });
+}
