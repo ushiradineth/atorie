@@ -65,9 +65,18 @@ Do these in order:
 
 He also helps himself. In OBS he draws at most 60 times a second, and 30 when nothing is happening. If frames
 keep arriving late, he lowers his own quality in steps: softer shadow detail first, then fewer shadow updates,
-then a lower picture resolution. He climbs back slowly when there is room again. His movements stay on time:
-on a slow PC he skips frames and never plays in slow motion. A source set below about 22 fps looks the same to
-him as a slow PC, so it keeps him at low quality.
+then a lower picture resolution. When frames are very late, or your processor is drawing him, he goes straight
+to a simple look: rounder parts have flat sides you can see, and there are no shadows. He climbs back slowly
+when there is room again. Without a graphics card he stays simple until the source is reloaded. His movements
+stay on time: on a slow PC he skips frames and never plays in slow motion. A source set below about 22 fps looks
+the same to him as a slow PC, so it lowers his quality.
+
+To see what your setup manages, add `&stats` to the end of the address in the Browser source. The top left
+corner then shows frames a second, the quality level (0 is the full look, 6 is the simple one) and the graphics
+renderer. A renderer named SwiftShader or Basic Render means your processor is drawing him. Nothing is stored or
+sent. Remove `&stats` before you go live.
+
+These fixes are measured on a Mac. They are not yet tested on Windows with OBS beside a game.
 
 ### Voice setup and calibration
 

@@ -1,5 +1,6 @@
 // What one frame of the OBS overlay costs. No dependencies.
-//   node tools/cost.mjs [--size 1100x760] [--swiftshader] [--live] [--matrix] [--frames n] [--json] [--root <overlay dir>]
+//   node tools/cost.mjs [--size 1100x760] [--swiftshader] [--live] [--matrix] [--level n] [--frames n] [--json]
+//     [--root <overlay dir>]        (--level fixes the automatic quality level, 0 to 6)
 // Draw calls and triangles are counted on the WebGL context of `#stage canvas`, shadow pass included.
 // The clock is stepped 16 ms at a time, so every run draws the same frames. `main ms` is the average time the
 // page's own code takes to run one frame (the browser's timer only ticks in 0.1 ms). `frame ms` also waits for
@@ -83,11 +84,12 @@ const median = list => list.slice().sort((a, b) => a - b)[list.length >> 1];
 const mean = list => list.reduce((a, b) => a + b, 0) / list.length;
 
 export async function measure({ root = path.join(repo, 'overlay'), width = 1100, height = 760,
-  swiftshader = false, live = false, matrix = false, frames = swiftshader ? 60 : 900 } = {}) {
+  swiftshader = false, live = false, matrix = false, level, frames = swiftshader ? 60 : 900 } = {}) {
   const temp = await mkdtemp(path.join(os.tmpdir(), 'mope-cost-'));
   const chromeArgs = swiftshader ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : [];
   const shared = { root, width, height, chromeArgs };
   const result = { width, height, swiftshader, scenarios: {} };
+  const fix = level === undefined ? '' : `buddy.quality(${level});`;
   const load = [{ name: 'cost', query: '?stream', capture: false, advance: 16 }];
   try {
     await runShots(temp, load, {
@@ -97,7 +99,7 @@ export async function measure({ root = path.join(repo, 'overlay'), width = 1100,
         for (const scenario of ['idle', 'talking', 'playing']) {
           await navigate(`${origin}/?stream`);
           // settle: eases finish and the page sees that nothing has happened for a while
-          await evalJs(`(()=>{const draw=buddy.render;buddy.render=()=>{};buddy.message(${config()});window.__advance(8000);buddy.render=draw})()`);
+          await evalJs(`(()=>{const draw=buddy.render;buddy.render=()=>{};buddy.message(${config()});window.__advance(8000);${fix}buddy.render=draw})()`);
           const { drawn, steps } = await evalJs(`window.__run(${JSON.stringify(scenario)}, ${frames})`);
           const of = key => drawn.map(d => d[key]);
           result.scenarios[scenario] = {
@@ -111,6 +113,7 @@ export async function measure({ root = path.join(repo, 'overlay'), width = 1100,
           const { scene, wear } = await options();
           let worst = { calls: 0, triangles: 0 };
           await navigate(`${origin}/?stream`);
+          if (fix) await evalJs(fix);
           for (const s of scene) for (const w of wear) {
             // one frame, straight after a config, so that it draws the shadow map too
             const step = await evalJs(`buddy.message(${config({ scene: s, wear: w })});window.__advance(32);
@@ -162,7 +165,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   console.log = () => {};
   measure({ root: value('--root') && path.resolve(value('--root')), width, height,
     swiftshader: args.includes('--swiftshader'), live: args.includes('--live'), matrix: args.includes('--matrix'),
-    frames: value('--frames') && Number(value('--frames')) })
+    frames: value('--frames') && Number(value('--frames')), level: value('--level') && Number(value('--level')) })
     .then(result => {
       console.log = log;
       if (args.includes('--json')) return log(JSON.stringify(result, null, 2));

@@ -48,6 +48,13 @@ test('a frame stays within its drawing budget', async () => {
   assert.ok(matrix.triangles <= 620_000, `${matrix.trianglesAt}: ${matrix.triangles} triangles`);
 });
 
+// The last automatic quality level, for a computer that draws the page in software.
+test('the simplest level draws at most 100,000 triangles, in every outfit and scene', async () => {
+  const { matrix } = await measure({ level: 6, frames: 5, matrix: true });
+  assert.ok(matrix.calls <= 200, `${matrix.callsAt}: ${matrix.calls} draw calls`);
+  assert.ok(matrix.triangles <= 100_000, `${matrix.trianglesAt}: ${matrix.triangles} triangles`);
+});
+
 // `__step(ms)` is one animation frame that arrives `ms` after the last one. Draws are counted per render.
 const PACING = `window.WebSocket = class { send() {} close() {} };
   { let late = 0; const clock = performance.now; performance.now = () => clock() + late;
@@ -64,19 +71,40 @@ test('stream mode draws at most 60 frames a second, and less when frames arrive 
   await runShots(temp, [spec], {
     initScript: PACING,
     finish: async ({ evalJs }) => {
-      const busy = await evalJs(`__count();__draws=0;__frames(1000/144,2,i=>{if(i%8==0)buddy.message({t:'move',dx:3,dy:1})});__draws/2`);
-      assert.ok(busy >= 55 && busy <= 61, `144 Hz source while the mouse moves: ${busy} draws a second`);
-      const quiet = await evalJs(`__frames(1000/144,4);__draws=0;__frames(1000/144,2);__draws/2`);
-      assert.ok(quiet >= 28 && quiet <= 31, `144 Hz source with nothing happening: ${quiet} draws a second`);
+      // Each source rate with 2 ms of jitter on every frame: how often it draws and the longest wait between draws.
+      await evalJs(`window.__source=(hz,busy)=>{let seed=7;const jitter=()=>((seed=(seed*48271)%2147483647)/2147483647*2-1)*2;
+        const at=[];const draw=buddy.render;buddy.render=()=>{at.push(performance.now());draw()};
+        let last=0;const run=seconds=>{for(let k=1;k<=hz*seconds;k++){const next=k*1000/hz+jitter();if(busy&&k%4==0)buddy.message({t:'move',dx:3,dy:1});__step(next-last);last=next}last-=hz*seconds*1000/hz};
+        run(busy?1:4);at.length=0;run(3);buddy.render=draw;
+        let gap=0;for(let i=1;i<at.length;i++)gap=Math.max(gap,at[i]-at[i-1]);return {fps:at.length/3,gap}}`);
+      for (const busy of [true, false]) {
+        for (const hz of [24, 30, 48, 60, 62.5, 75, 120, 144]) {
+          const { fps, gap } = await evalJs(`__source(${hz},${busy})`);
+          const about = `${hz} Hz ${busy ? 'busy' : 'quiet'}: ${fps.toFixed(1)} draws a second, longest wait ${gap.toFixed(1)} ms`;
+          assert.ok(gap <= (hz <= 30 ? 1600 / hz : 40), about);
+          if (hz <= 30) assert.ok(fps >= hz - .5, `no frame of a slow source is dropped. ${about}`);
+          if (busy) assert.ok(fps <= 63, about);
+          // 75 Hz can only halve: every third frame would already be 40 ms apart, plus jitter
+          else if (hz >= 60) assert.ok(fps <= 38, about);
+        }
+      }
 
-      const flood = await evalJs(`__step(50);__draws=0;
+      const flood = await evalJs(`__count();__step(50);__draws=0;
         for(let i=0;i<200;i++){buddy.message({t:'move',dx:3,dy:1});buddy.message({t:'block',id:i%11,down:i%2==0});buddy.message({t:'mouth',open:.5,v:[1,0,0,0,0]})}
         const during=__draws;__step(50);[during,__draws]`);
       assert.deepEqual(flood, [0, 1], 'messages only change state; the next frame draws once');
 
-      assert.equal(await evalJs(`__frames(100,20);buddy.quality().level`), 5, 'slow frames step quality down to the bottom');
-      assert.equal(await evalJs(`__frames(1000/60,10);buddy.quality().level`), 5, 'it does not climb back at once');
-      assert.equal(await evalJs(`__frames(1000/60,90);buddy.quality().level`), 0, 'and ends at full quality');
+      // Frames a little late go down one step at a time; very late ones go straight to the simplest level.
+      // A computer without a graphics card goes there either way, and stays.
+      const software = await evalJs('buddy.quality().software');
+      const level = (ms, seconds) => evalJs(`__frames(${ms},${seconds});buddy.quality().level`);
+      assert.equal(await level(60, 4), software ? 6 : 1, 'a few seconds of late frames step down once');
+      assert.equal(await level(150, 8), 6, 'very late frames reach the simplest level');
+      assert.equal(await level(1000 / 30, 40), 6, 'a short good spell does not bring it back');
+      assert.equal(await level(1000 / 30, 140), software ? 6 : 0, 'a long one does, where there is a graphics card');
+      // once it has come back and failed again, it stays
+      await level(150, 12);
+      assert.equal(await level(1000 / 30, 250), 6, 'it never goes back and forth');
     },
   });
 });

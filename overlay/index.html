@@ -90,7 +90,7 @@ const loft=(pts,rad,n=26,m=20)=>{const c=new T.CatmullRomCurve3(pts.map(p=>new T
   for(let i=0;i<=n;i++){const u=i/n,f=u*(rad.length-1),j=Math.min(rad.length-2,f|0),R=rad[j]+(rad[j+1]-rad[j])*(f-j),t=c.getTangent(u);c.getPoint(u,q);a.crossVectors(t,up).normalize();b.crossVectors(a,t);
     for(let k=0;k<=m;k++){const w=k/m*Math.PI*2;U.push(u,k/m);P.push(...q.clone().addScaledVector(a,R*Math.cos(w)).addScaledVector(b,R*Math.sin(w)).toArray())}}
   for(let i=0;i<n;i++)for(let k=0;k<m;k++){const o=i*(m+1)+k,d=o+m+1;X.push(o,d,o+1,o+1,d,d+1)}
-  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(P,3));g.setAttribute('uv',new T.Float32BufferAttribute(U,2));g.setIndex(X);g.computeVertexNormals();return g};
+  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(P,3));g.setAttribute('uv',new T.Float32BufferAttribute(U,2));g.setIndex(X);g.computeVertexNormals();g.userData.grid=[n,m];return g};
 const at=(o,x,y,z)=>(o.position.set(x,y,z),o);
 const stick=(o,x,y,[a,b,c],off=0)=>{const z=c*Math.sqrt(1-(x/a)**2-(y/b)**2),n=new T.Vector3(x/a/a,y/b/b,z/c/c).normalize();
   o.position.set(x,y,z).addScaledVector(n,off);o.rotation.set(-Math.asin(n.y),Math.atan2(n.x,n.z),0,'YXZ');return o};
@@ -228,7 +228,7 @@ const brim=(bx,bz,f,c)=>{const b=new T.SphereGeometry(1,84,28),p=b.attributes.po
 {const M=new T.Group();g.add(M);fan.M=M;const c=fan.knit=reg('sweater',toon(0xf6f0e2)),P=[],X=[],W=96;
  const pt=(a,v)=>{const q=.93+.2*Math.sin(v*2.75)+.012*Math.sin(v*3.1)*Math.sin(9*a+1);return[Math.sin(a)*D[0]*1.02*q,-.4-.63*v,Math.cos(a)*D[2]*1.03*q]};
  for(let v=0;v<=8;v++)for(let i=0;i<=W;i++)P.push(...pt(i/W*Math.PI*2,v/8));for(let v=0;v<8;v++)for(let i=0;i<W;i++){const o=v*(W+1)+i,d=o+W+1;X.push(o,d,o+1,o+1,d,d+1)}
- const mg=new T.BufferGeometry();mg.setAttribute('position',new T.Float32BufferAttribute(P,3));mg.setIndex(X);mg.computeVertexNormals();c.side=T.DoubleSide;M.add(solid(mg,c));
+ const mg=new T.BufferGeometry();mg.setAttribute('position',new T.Float32BufferAttribute(P,3));mg.setIndex(X);mg.computeVertexNormals();mg.userData.grid=[8,W];c.side=T.DoubleSide;M.add(solid(mg,c));
  const e=[...Array(W)].map((_,i)=>new T.Vector3(...pt(i/W*Math.PI*2,0)));M.add(solid(new T.TubeGeometry(new T.CatmullRomCurve3(e,true),180,.13,12,true),c,THIN));
  const e2=e.map(p=>new T.Vector3(p.x*1.05,p.y-.17,p.z*1.05));const roll=new T.TubeGeometry(new T.CatmullRomCurve3(e2,true),180,.12,12,true);roll.userData.closed=true;M.add(solid(roll,c,THIN));
  // knit ribs along the bottom
@@ -345,7 +345,7 @@ const now=()=>performance.now()/1000;
 // ---- input: these three calls are all a desktop helper would need to drive it
 const inp={x:0,y:0,mt:-9,click:0,kt:-9,rt:-9,last:now(),heat:0};
 // stream mode draws up to 60 times a second for a few seconds after anything happens, else 30
-const pace={woke:now(),dirty:true};
+const pace={woke:now(),dirty:true,drawn:-1,next:0,count:0};
 const wake=()=>{pace.woke=now()};
 const buddy=window.buddy={
   mouse(x,y){wake();inp.x=x*2-1;inp.y=y*2-1;inp.mt=inp.last=now()},
@@ -474,12 +474,13 @@ function sweaterShell(D){
 // picture, those facing the camera (for ink, facing away) that no solid of this group covers; in the shadow
 // map, those facing away from the sun whose shadow no other solid casts already. `env` lists the objects
 // whose turning changes what the camera sees; a pose outside it draws the part whole.
-function prune(root,{skip=[],env=[],cull=true,shell=null,slack=.25}={}){
+// It yields after each mesh, so that it can be run a little at a time.
+function* prune(root,{skip=[],env=[],shell=null,slack=.25}={}){
   const skipped=new Set(skip),found=[];
-  const walk=(o,m)=>{for(const c of o.children){if(skipped.has(c)||!c.visible)continue;c.updateMatrix();const own=m.clone().multiply(c.matrix);
+  const walk=(o,m)=>{for(const c of o.children){if(skipped.has(c))continue;c.updateMatrix();const own=m.clone().multiply(c.matrix);
     if(opaque(c))found.push({mesh:c,matrix:own,inverse:own.clone().invert(),centre:new T.Vector3()});walk(c,own)}};
   walk(root,new T.Matrix4());
-  if(!found.length||!cull)return;
+  if(!found.length)return;
   const middle=new T.Vector3();
   for(const f of found){const g=f.mesh.geometry;g.computeBoundingSphere();f.centre.copy(g.boundingSphere.center).applyMatrix4(f.matrix);f.reach=g.boundingSphere.radius*f.matrix.getMaxScaleOnAxis();middle.add(f.centre)}
   middle.divideScalar(found.length);
@@ -543,11 +544,19 @@ function prune(root,{skip=[],env=[],cull=true,shell=null,slack=.25}={}){
       for(let k=0;!cast&&k<covers;k++)if((k<first||k>=near.length)&&!(k<near.length&&near[k].mesh===f.mesh))cast=shades(a,k)&&shades(b,k)&&shades(c,k);
       if(!cast)shadow.push(a,b,c);
     }
-    f.mesh.userData.tris={main,shadow,env};
+    adopt(f.mesh,{main,shadow,env});
+    yield;
   }
 }
 
 // ---- batches
+// which batch entry stands for which mesh
+const entries=new Map();
+const moved=(list,by)=>{const out=new Uint32Array(list.length);for(let i=0;i<list.length;i++)out[i]=list[i]+by;return out};
+function adopt(mesh,{main,shadow,env}){
+  const p=entries.get(mesh);if(!p)return;
+  p.main=moved(main,p.first);if(p.shadow)p.shadow=moved(shadow,p.first);p.env=env;p.state=-1;
+}
 const batches=[],SHADOW_STEP=.001;
 // Where surfaces meet at the same depth, the one drawn last shows. So parts keep three's own order, by
 // material and then front to back, and a batch is a stretch of that order whose parts can share a program.
@@ -567,8 +576,8 @@ function batch(){
   runs.forEach((r,i)=>batches.push(makeBatch(r.list,r.toonish,r.receive,r.most,i)));
 }
 function makeBatch(meshes,toonish,receive,limit,order){
-  // array sizes come in four classes, so that few shader programs have to be compiled
-  const n=Math.min([2,8,40,160].find(size=>size>=meshes.length),limit),cast=meshes.some(o=>o.castShadow),m=meshes[0].material,parts=[];
+  // array sizes come in two classes, and shadows in one, so that few shader programs have to be compiled
+  const n=meshes.length<=40?Math.min(40,limit):limit,shadowN=Math.min(160,Math.floor((Math.max(256,ren.capabilities.maxVertexUniforms)-40)/4)),cast=meshes.some(o=>o.castShadow),m=meshes[0].material,parts=[];
   const size=meshes.reduce((sum,o)=>sum+o.geometry.attributes.position.count,0);
   const position=new Float32Array(size*3),normal=new Float32Array(size*3),uv=new Float32Array(m.map?size*2:0),part=new Float32Array(size),thick=new Float32Array(size);
   let most=0,first=0;
@@ -577,9 +586,9 @@ function makeBatch(meshes,toonish,receive,limit,order){
     position.set(g.attributes.position.array,first*3);normal.set(g.attributes.normal.array,first*3);
     if(m.map)uv.set(g.attributes.uv.array,first*2);
     part.fill(id,first,first+count);thick.fill(mesh.material.userData.outline||0,first,first+count);
-    const move=list=>{const moved=new Uint32Array(list.length);for(let i=0;i<list.length;i++)moved[i]=list[i]+first;return moved};
-    const tris=mesh.userData.tris,whole=move(g.index?g.index.array:[...Array(count).keys()]);
-    const entry={mesh,id,whole,main:tris?move(tris.main):whole,shadow:mesh.castShadow?tris?move(tris.shadow):whole:null,env:tris?tris.env:[],state:-1,depth:0,world:new Float64Array(16).fill(NaN),last:new Float32Array(16)};
+    const whole=moved(g.index?g.index.array:[...Array(count).keys()],first);
+    const entry={mesh,id,first,whole,main:whole,shadow:mesh.castShadow?whole:null,env:[],state:-1,depth:0,world:new Float64Array(16).fill(NaN),last:new Float32Array(16)};
+    entries.set(mesh,entry);
     most+=whole.length*(cast?2:1);parts.push(entry);first+=count;
     mesh.layers.set(1);
     // an outline sits exactly on its part, so it can share the part's matrix and never be recomputed
@@ -589,11 +598,11 @@ function makeBatch(meshes,toonish,receive,limit,order){
   attribute('position',position,3);attribute('normal',normal,3);attribute('part',part,1);attribute('thick',thick,1);
   if(m.map)attribute('uv',uv,2);
   const index=new T.BufferAttribute(new Uint32Array(most),1).setUsage(T.DynamicDrawUsage);geometry.setIndex(index);
-  const arrays={partView:{value:new Float32Array(n*16)},partColor:{value:new Float32Array(n*3)}};
-  if(toonish)arrays.partNormal={value:new Float32Array(n*9)};
-  if(receive)arrays.partWorld={value:new Float32Array(n*16)};
-  const shaded={partShadow:{value:new Float32Array(cast?n*16:0)}};
-  const declare=(u,type,name)=>u[name]?`uniform ${type} ${name}[${n}];\n`:'';
+  const count=meshes.length,arrays={partView:{value:new Float32Array(count*16)},partColor:{value:new Float32Array(count*3)}};
+  if(toonish)arrays.partNormal={value:new Float32Array(count*9)};
+  if(receive)arrays.partWorld={value:new Float32Array(count*16)};
+  const shaded={partShadow:{value:new Float32Array(cast?count*16:0)}};
+  const declare=(u,type,name,size=n)=>u[name]?`uniform ${type} ${name}[${size}];\n`:'';
   const own=(s,uniforms,head)=>{Object.assign(s.uniforms,uniforms);
     s.vertexShader='attribute float part;\nattribute float thick;\n'+head+s.vertexShader
       .replace('#include <begin_vertex>','vec3 transformed=position;\nif(thick>0.)transformed=position+normalize(normal)*thick;')};
@@ -614,10 +623,10 @@ function makeBatch(meshes,toonish,receive,limit,order){
   mesh.renderOrder=order;
   if(cast){
     const depth=new T.MeshDepthMaterial({depthPacking:T.RGBADepthPacking});
-    depth.onBeforeCompile=s=>{own(s,shaded,declare(shaded,'mat4','partShadow'));swap(s,'project_vertex','modelViewMatrix','partShadow[int(part+.5)]')};
-    depth.customProgramCacheKey=()=>'batchDepth'+n;mesh.customDepthMaterial=depth;
+    depth.onBeforeCompile=s=>{own(s,shaded,declare(shaded,'mat4','partShadow',shadowN));swap(s,'project_vertex','modelViewMatrix','partShadow[int(part+.5)]')};
+    depth.customProgramCacheKey=()=>'batchDepth';mesh.customDepthMaterial=depth;
   }
-  const entry={mesh,parts,index,arrays,shaded,main:0,shadows:0};
+  const entry={mesh,parts,index,arrays,shaded,cast,receive,main:0,shadows:0};
   // between draws the range is the shadow pass's
   mesh.onBeforeRender=()=>geometry.setDrawRange(0,entry.main);
   mesh.onAfterRender=()=>geometry.setDrawRange(entry.main,entry.shadows);
@@ -625,7 +634,43 @@ function makeBatch(meshes,toonish,receive,limit,order){
   return entry;
 }
 const view=new T.Matrix4(),turned=new T.Matrix3();
-let frames=0;
+let frames=0,lite=false,made=false;
+// ---- the simplest level: fewer segments, taken from the same vertices, and no small outlines
+function coarse(g){
+  const u=g.parameters||{},p=g.attributes.position,n=g.attributes.normal,out=[],a=new T.Vector3(),b=new T.Vector3(),c=new T.Vector3(),m=new T.Vector3();
+  const around=Math.max(10,Math.min(30,Math.round(10+18*g.boundingSphere.radius)));
+  const tri=(i,j,k)=>{a.fromBufferAttribute(p,i);b.fromBufferAttribute(p,j).sub(a);c.fromBufferAttribute(p,k).sub(a);b.cross(c);if(!(b.lengthSq()>1e-14))return;
+    m.fromBufferAttribute(n,i).add(c.fromBufferAttribute(n,j)).add(a.fromBufferAttribute(n,k));if(b.dot(m)<0)out.push(i,k,j);else out.push(i,j,k)};
+  const pick=(of,to)=>{const size=Math.min(of,Math.max(1,to));return [...Array(size+1)].map((_,i)=>Math.round(i*of/size))};
+  // a grid of rows+1 by cols+1 vertices, row after row
+  const sheet=(rows,cols,r,c,first=0)=>{const y=pick(rows,r),x=pick(cols,c),v=(i,j)=>first+y[i]*(cols+1)+x[j];
+    for(let i=0;i+1<y.length;i++)for(let j=0;j+1<x.length;j++){tri(v(i,j),v(i+1,j),v(i,j+1));tri(v(i+1,j),v(i+1,j+1),v(i,j+1))}};
+  const fan=(centre,rim,of)=>{const x=pick(of,around);for(let i=0;i+1<x.length;i++)tri(centre,rim+x[i],rim+x[i+1])};
+  if(g.userData.grid)sheet(...g.userData.grid,Math.max(8,Math.ceil(g.userData.grid[0]*.4)),8);
+  else if(g.type==='SphereGeometry')sheet(u.heightSegments,u.widthSegments,Math.ceil(around*.6),around);
+  else if(g.type==='TorusGeometry')sheet(u.radialSegments,u.tubularSegments,5,around);
+  else if(g.type==='TubeGeometry')sheet(u.tubularSegments,u.radialSegments,Math.max(20,u.tubularSegments/3|0),6);
+  else if(g.type==='RingGeometry')sheet(u.phiSegments,u.thetaSegments,1,around);
+  else if(g.type==='CircleGeometry')fan(0,1,u.segments);
+  else if(g.type==='CylinderGeometry'||g.type==='ConeGeometry'){
+    const r=u.radialSegments,h=u.heightSegments;sheet(h,r,h,around);
+    // the caps follow the side: one centre vertex for each segment, then the rim
+    let at=(h+1)*(r+1);
+    if(!u.openEnded)for(const radius of[u.radiusTop||0,u.radiusBottom??u.radius])if(radius>0){fan(at,at+r,r);at+=2*r+1}
+  }else return null;
+  return out;
+}
+function setLite(on){
+  if(on===lite)return;lite=on;
+  if(on&&!made){made=true;
+    for(const b of batches)for(const p of b.parts){const g=p.mesh.geometry;g.computeBoundingSphere();
+      const small=p.mesh.material.side===T.BackSide&&g.boundingSphere.radius<.1,list=small?[]:coarse(g);
+      p.lite=list?Uint32Array.from(list,i=>i+p.first):p.whole}
+  }
+  // no shadows at all: nothing casts, which empties the map, and nothing samples it
+  for(const b of batches){b.mesh.castShadow=!on&&b.cast;b.mesh.receiveShadow=!on&&b.receive;for(const p of b.parts)p.state=-1}
+  shadows.force=true;
+}
 function outside(env){
   if(env.frame===frames)return env.out;
   env.frame=frames;env.out=true;
@@ -667,45 +712,59 @@ function sync(){
     if(!changed)continue;
     b.parts.sort((p,q)=>p.mesh.material.id-q.mesh.material.id||q.depth-p.depth||p.mesh.id-q.mesh.id);
     const list=b.index.array;let at=0;
-    for(const p of b.parts)if(p.state){const t=p.state===2?p.whole:p.main;list.set(t,at);at+=t.length}
+    for(const p of b.parts)if(p.state){const t=lite?p.lite:p.state===2?p.whole:p.main;list.set(t,at);at+=t.length}
     b.main=at;
-    for(const p of b.parts)if(p.state&&p.shadow){const t=p.state===2?p.whole:p.shadow;list.set(t,at);at+=t.length}
+    for(const p of b.parts)if(!lite&&p.state&&p.shadow){const t=p.state===2?p.whole:p.shadow;list.set(t,at);at+=t.length}
     b.shadows=at-b.main;b.index.updateRange.count=at;b.index.needsUpdate=true;b.mesh.visible=at>0;b.mesh.onAfterRender();
   }
   return moved;
 }
 
+// Every program is built now, not at the first mood, outfit or scene that needs it (a first compile can stall).
+function warm(){
+  const hidden=[];scene.traverse(o=>{if(!o.visible||o.frustumCulled){hidden.push([o,o.visible,o.frustumCulled]);o.visible=true;o.frustumCulled=false}});
+  for(const b of batches){b.main=b.shadows=3;b.mesh.onAfterRender()}
+  ren.shadowMap.needsUpdate=true;ren.render(scene,cam);
+  for(const[o,visible,culled]of hidden){o.visible=visible;o.frustumCulled=culled}
+  for(const b of batches){b.main=b.shadows=0;b.mesh.onAfterRender()}
+}
 // ---- set up. Three's random UUIDs must not move the blink and demo sequence
 {const shared=Math.random;let serial=0;Math.random=()=>((serial=(serial+0x9e3779b9)>>>0)/4294967296);
- const B=buddies.mope,head=[{o:B.g,at:[[0,1.12,-1.3]]},{o:B.h,x:[-.6,.7],y:[-.7,.7],z:[-.4,.4]}],body={o:B.g,at:[[0,1.02,-1.25],[0,1.3,-1.5]]};
  scene.updateMatrixWorld(true);
- prune(B.h,{env:head,skip:[...Object.values(hats),...Object.values(fan.hair),B.glasses,...B.eyes,...B.underEyes,...Object.values(B.m),...fan.bags,V.root,B.h.userData.plaster]});
- for(const k in fan.hair)prune(fan.hair[k],{env:head});
- for(const k in hats){const hat=hats[k],tip=hat.userData.tip,env=[...head,{o:hat,x:[-.35,.35],z:[-.35,.35]}];
-   prune(hat,{env,skip:[...(tip?[tip]:[]),...swing]});if(tip)prune(tip,{env:[...env,{o:tip,z:[-.5,.5]}],skip:swing})}
- prune(fan.M,{env:[body],skip:fan.cord,shell:sweaterShell(B.D)});
- for(const w of fan.cord)prune(w,{env:[body]});
- for(const o of B.hands){const env=[{o,at:[[-1.7,.45,1.55],[0,.7,1.45],[1.7,.7,1.5]],x:[0,.3],z:[-1.2,1.2]}],p=o.userData.p;
-   prune(o,{env,skip:[p],slack:.3});prune(p,{env,slack:.3})}
- prune(room,{skip:wet});prune(shop,{skip:[...cogs,fan.cr]});for(const c of cogs)prune(c,{env:[{o:c,z:[0,Math.PI*2]}]});
- prune(lamp);prune(deskLantern);prune(pad);
- prune(mouse,{env:[{o:mouse,x:[0,.12]}]});prune(mug,{env:[{o:mug,z:[-.2,.2]}]});
- prune(kb,{env:[{o:kb,y:[Math.PI-.45,Math.PI+.45]}]});
- const catHead=[{o:C.head,at:[[0,1.1,.2]],x:[-.6,.9],y:[-1.7,1.2],z:[-.4,.4]}],eyes=C.eyes.flatMap(e=>[e,e.userData.zz]);
- prune(cat,{skip:[C.head,C.body,C.tail]});prune(C.body);prune(C.tail,{env:[{o:C.tail,y:[-.25,.25],z:[-.3,.3]}]});
- prune(C.head,{env:catHead,skip:[...C.ears,...eyes]});
- prune(cloud,{env:[{o:cloud,at:[[-1.6,3.05,-.9],[-.9,3.05,-.9]]}],skip:drops});
- sun.shadow.updateMatrices(sun);batch();
+ sun.shadow.updateMatrices(sun);batch();warm();
  // nothing reads the matrices of a hidden hat or scene, so leave them until it is shown
  for(const g of[room,shop,cloud,...Object.values(hats)])g.updateMatrixWorld=function(force){if(this.visible)T.Object3D.prototype.updateMatrixWorld.call(this,force)};
  Math.random=shared;
 }
+// The triangles no pose can show are found afterwards, a little at a time, so that he shows up at once.
+// Leaving them out changes no pixel.
+function* pruning(){
+ const B=buddies.mope,head=[{o:B.g,at:[[0,1.12,-1.3]]},{o:B.h,x:[-.6,.7],y:[-.7,.7],z:[-.4,.4]}],body={o:B.g,at:[[0,1.02,-1.25],[0,1.3,-1.5]]};
+ yield* prune(B.h,{env:head,skip:[...Object.values(hats),...Object.values(fan.hair),B.glasses,...B.eyes,...B.underEyes,...Object.values(B.m),...fan.bags,V.root,B.h.userData.plaster]});
+ for(const k in fan.hair)yield* prune(fan.hair[k],{env:head});
+ for(const k in hats){const hat=hats[k],tip=hat.userData.tip,env=[...head,{o:hat,x:[-.35,.35],z:[-.35,.35]}];
+   yield* prune(hat,{env,skip:[...(tip?[tip]:[]),...swing]});if(tip)yield* prune(tip,{env:[...env,{o:tip,z:[-.5,.5]}],skip:swing})}
+ yield* prune(fan.M,{env:[body],skip:fan.cord,shell:sweaterShell(B.D)});
+ for(const w of fan.cord)yield* prune(w,{env:[body]});
+ for(const o of B.hands){const env=[{o,at:[[-1.7,.45,1.55],[0,.7,1.45],[1.7,.7,1.5]],x:[0,.3],z:[-1.2,1.2]}],p=o.userData.p;
+   yield* prune(o,{env,skip:[p],slack:.3});yield* prune(p,{env,slack:.3})}
+ yield* prune(room,{skip:wet});yield* prune(shop,{skip:[...cogs,fan.cr]});for(const c of cogs)yield* prune(c,{env:[{o:c,z:[0,Math.PI*2]}]});
+ yield* prune(lamp);yield* prune(deskLantern);yield* prune(pad);
+ yield* prune(mouse,{env:[{o:mouse,x:[0,.12]}]});yield* prune(mug,{env:[{o:mug,z:[-.2,.2]}]});
+ yield* prune(kb,{env:[{o:kb,y:[Math.PI-.45,Math.PI+.45]}]});
+ const catHead=[{o:C.head,at:[[0,1.1,.2]],x:[-.6,.9],y:[-1.7,1.2],z:[-.4,.4]}],eyes=C.eyes.flatMap(e=>[e,e.userData.zz]);
+ yield* prune(cat,{skip:[C.head,C.body,C.tail]});yield* prune(C.body);yield* prune(C.tail,{env:[{o:C.tail,y:[-.25,.25],z:[-.3,.3]}]});
+ yield* prune(C.head,{env:catHead,skip:[...C.ears,...eyes]});
+ cloud.scale.setScalar(1); // the next frame sets it again
+ yield* prune(cloud,{env:[{o:cloud,at:[[-1.6,3.05,-.9],[-.9,3.05,-.9]]}],skip:drops});
+}
+{const work=pruning(),some=()=>{const until=performance.now()+8;do{if(work.next().done)return}while(performance.now()<until);setTimeout(some,0)};setTimeout(some,0)}
 
 // ---- shadows are redrawn only when something that casts one has moved
 ren.shadowMap.autoUpdate=false;scene.autoUpdate=false;
 const shadows={force:true,moved:false,at:-99,every:0};
 function draw(exact){
-  scene.updateMatrixWorld();cam.updateMatrixWorld();
+  if(exact)scene.updateMatrixWorld();cam.updateMatrixWorld();
   const moved=sync()||shadows.moved,t=now();shadows.moved=false;
   if(exact||shadows.force||moved&&shadows.every<Infinity&&t-shadows.at>=shadows.every){
     for(const b of batches)for(const p of b.parts)if(p.state&&p.shadow)p.last.set(p.mesh.matrixWorld.elements);
@@ -746,21 +805,28 @@ const s={hype:0,sad:0,sleep:0},look={x:0,y:0};let prev=now(),blink=2,hop=0;
 const ease=(a,b,k,dt)=>a+(b-a)*(1-Math.exp(-k*dt));
 function frame(){
   requestAnimationFrame(frame);
-  if(STREAM){
-    const t=now();meter(t);
-    // A source faster than 60 Hz is held to 60. After a quiet spell everything is held to 30.
-    // The clock alone picks which frames to draw, so a given moment always gives the same picture.
-    const quiet=t-pace.woke>3,rate=quiet?30:60;
-    if(!pace.dirty&&(quiet||quality.gap<.0145)&&Math.floor(t*rate+.25)===Math.floor(prev*rate+.25))return;
-  }
-  pace.dirty=false;tick()}
-// ---- automatic quality (stream mode): when frames keep arriving late, draw less; come back slowly
-const quality={level:0,gap:1/60,last:-1,time:0,frames:0,slow:0,fast:0,need:15,raised:-999,pixels:Math.min(devicePixelRatio,2)};
+  if(STREAM)meter(now());
+  tick()}
+// Every animation frame moves him; in stream mode this picks the ones that are also drawn. A frame is left
+// out only when the source is well above the cap and the next one still comes within 40 ms of the last drawn.
+function due(t){
+  if(!STREAM)return true;
+  const step=t-pace.woke>3?1/30:1/60,every=quality.every;
+  if(!pace.dirty&&every<step*.85&&t<pace.next-.002&&t-pace.drawn+every<=.036)return false;
+  pace.next=Math.max(pace.next+step,t+step-every);pace.drawn=t;pace.dirty=false;
+  return true;
+}
+// ---- automatic quality (stream mode): when frames keep arriving late, draw less; come back slowly.
+// Level 6 is the simple geometry. It comes back from there at most once, and never without a graphics card.
+const RENDERER=(()=>{const gl=ren.getContext(),info=gl.getExtension('WEBGL_debug_renderer_info');return String(gl.getParameter(info?info.UNMASKED_RENDERER_WEBGL:gl.RENDERER))})();
+const SOFTWARE=/swiftshader|llvmpipe|software|basic render/i.test(RENDERER),LITE=6;
+const quality={level:0,every:1/60,gaps:new Float64Array(15).fill(1/60),sorted:new Float64Array(15),at:0,last:-1,time:0,frames:0,slow:0,fast:0,need:15,raised:-999,tried:false,held:false,pixels:Math.min(devicePixelRatio,2)};
 function setQuality(level){
   const size=level>=1?512:1024;
   if(sun.shadow.mapSize.x!==size){sun.shadow.mapSize.set(size,size);if(sun.shadow.map){sun.shadow.map.dispose();sun.shadow.map=null}}
   shadows.every=level>=3?Infinity:level===2?.25:0;shadows.force=true;
-  const scale=level>=5?.5:level===4?.75:1;
+  const scale=level===LITE?.75:level===5?.5:level===4?.75:1;
+  setLite(level===LITE);
   if(ren.getPixelRatio()!==quality.pixels*scale){ren.setPixelRatio(quality.pixels*scale);fit()}
   quality.level=level;pace.dirty=true;
 }
@@ -768,20 +834,34 @@ function meter(t){
   const gap=t-quality.last;quality.last=t;
   // a long stop is a hidden or suspended page, not a slow one
   if(gap<=0||gap>3){quality.time=quality.frames=0;return}
-  quality.gap+=(Math.min(gap,.1)-quality.gap)*.2;
+  // the source's frame time: the median of the last gaps, so that jitter and single odd frames do not count
+  quality.gaps[quality.at]=gap;quality.at=(quality.at+1)%15;quality.sorted.set(quality.gaps);quality.sorted.sort();quality.every=quality.sorted[7];
   quality.time+=gap;quality.frames++;
   if(quality.time<1)return;
   const mean=quality.time/quality.frames;quality.time=quality.frames=0;
   if(mean>.045){quality.fast=0;
-    if(++quality.slow>=3&&quality.level<5){quality.slow=0;
+    if(++quality.slow>=3&&quality.level<LITE){quality.slow=0;
       // a step up that did not hold: wait twice as long before the next one
       if(t-quality.raised<30)quality.need=Math.min(240,quality.need*2);
-      setQuality(quality.level+1)}
+      // in software, and under 10 frames a second, the smaller steps would not be enough
+      const to=SOFTWARE||mean>.1?LITE:quality.level+1;
+      if(to===LITE&&(SOFTWARE||quality.tried))quality.held=true;
+      setQuality(to)}
   }else if(mean<.036){quality.slow=0;
-    if(quality.level&&++quality.fast>=quality.need){quality.fast=0;quality.raised=t;setQuality(quality.level-1)}
+    const wait=quality.level===LITE?Math.max(60,quality.need):quality.need;
+    if(quality.level&&!(quality.level===LITE&&quality.held)&&++quality.fast>=wait){
+      quality.fast=0;quality.raised=t;quality.tried=quality.tried||quality.level===LITE;setQuality(quality.level-1)}
   }else quality.slow=quality.fast=0;
 }
-buddy.quality=()=>({level:quality.level,need:quality.need});
+// with a level, sets it (for measuring); the automatic steps go on from there
+buddy.quality=level=>{if(level!==undefined)setQuality(level);return {level:quality.level,need:quality.need,software:SOFTWARE}};
+// ?stats puts what this page manages on the page itself, to check a setup by eye. Nothing is kept or sent.
+if(query.has('stats')){
+  const readout=document.body.appendChild(document.createElement('div'));readout.id='stats';
+  readout.style.cssText='position:fixed;left:0;top:0;z-index:99;padding:4px 8px;font:13px monospace;color:#fff;background:#000c';
+  let count=pace.count,then=now();
+  setInterval(()=>{const t=now();readout.textContent=`${Math.round((pace.count-count)/(t-then))} fps | quality ${quality.level} | ${RENDERER}`;count=pace.count;then=t},1000);
+}
 const LOOSE_FREE=['headset','hoodie','shu','aviator'],FELT=['happy','angry','surprised'];
 function tick(){
   // real time: at a low frame rate he skips, he never slows down or falls behind
@@ -854,7 +934,9 @@ function tick(){
     e.rotation.z=(i?-1:1)*(s.sad*.12+(l?.34:0)-expression.happy*.34-expression.surprised*.34-expression.angry*.7);if(l){const drop=shut?-.2:s.hype>.35||oops>.35?.2:.03-s.sad*.045+Math.sin(ct*.7)*.012;l.position.y=ease(l.position.y,drop+(shut?0:-expression.angry*.1+expression.surprised*.2+expression.happy*.24),12,dt);l.visible=l.position.y<.17}});
   const face=s.hype>.4||oops>.35?'open':s.sad>.4?'frown':'smile';for(const k in B.m)B.m[k].visible=k===face;
   animateVoice(B,t,dt,shut,face);
-  buddy.render()}
+  // matrices follow every frame, drawn or not: the next frame's mouth fit reads them
+  scene.updateMatrixWorld();
+  if(due(t)){pace.count++;buddy.render()}}
 function settle(a,b,dt,k=16){const n=ease(a,b,k,dt);return Math.abs(n-b)<.0001?b:n}
 // Mouth shapes in the mouth's own plane, measured from the smile's anchor: w half width, a sag of the
 // upper line below the corners (negative is a frown), h opening, c the height the drawing is centred on.
