@@ -14,8 +14,8 @@ Local corpus layout (not shipped): `emo/meta.json` and 16 kHz mono 16-bit `emo/<
 ## What the full run measures
 
 - `corpus`: CREMA-D and MELD, first three seconds per clip, ten deterministic orders and causal
-  per-speaker baselines. It reports before/after using the same denominators, including bootstrap
-  decisions as neutral. Emotional coverage is any named mood on an emotional clip, right or wrong;
+  per-speaker baselines. It reports task-start/current rules using the same denominators,
+  including bootstrap decisions as neutral. Emotional coverage is any named mood on an emotional clip, right or wrong;
   precision is correct named emotion divided by all named predictions, including neutral false
   positives. Happy/hype count as one class. The acted gates are coverage >=33%, precision >=70%,
   neutral retention >=88% and balanced accuracy >=.45. MELD balanced accuracy must be >=.34;
@@ -25,14 +25,18 @@ Local corpus layout (not shipped): `emo/meta.json` and 16 kHz mono 16-bit `emo/<
   target.
 - `response::streaming_response`: for each eligible report CREMA-D speaker, concatenate about
   40 s of their neutral clips, 8 s of happy, angry or sad clips, then 2 s neutral. Feed contiguous
-  16 ms blocks through production `Emotion::process`, using the RMS speech proxy below. A hit is
-  the right mood at any point in that ten-second response interval; median delay includes hits
-  only. Delays use audio timestamps, without added inference/presentation latency. Separately run 40 s neutral followed by 68 s of the same emotion and 2 s neutral, measuring
+  16 ms blocks through production `Emotion::process`, using the RMS speech proxy below. A
+  ten-second hit is the right mood at any point in that response interval. `within_4s` separately
+  counts hits by the owner deadline, inclusive. Median delay includes ten-second hits only. Delays
+  use audio timestamps, without added inference/presentation latency. Separately run 40 s neutral
+  followed by 68 s of the same emotion and 2 s neutral, measuring
   the final 8+2 s. This tests retention after 60 s of emotional speech. A matching mood already
   present at the response boundary has zero delay and is also counted in `already_active`.
   Each speaker/emotion has one deterministic trial per cost, not independent repeated trials.
   Stable file order, concatenation and looping are deliberate; these are not natural transitions.
-  Both the old and new rules run at fixed 200 ms and 500 ms analysis costs. The aim for happy/hype
+  The task-start reference in `response::task_before` and current rules both run at fixed 200 ms
+  and 500 ms analysis costs. This reference is the accepted emo2 rules at `be0332d`, not `main`.
+  The aim for happy/hype
   and anger is >=60% hits with median <=4 s at normal cost. Sad and slow-PC results are reported
   even when they miss. No detector or baseline is trained on report speakers.
 - `response::atypical_start_recovers`: each report speaker begins with 5 s happy, angry or sad,
@@ -41,12 +45,21 @@ Local corpus layout (not shipped): `emo/meta.json` and 16 kHz mono 16-bit `emo/<
   neutral speech starting and stay at least 90% neutral in its last minute. The test prints the
   worst case per opening emotion and profile condition. The previous rule is run too, for
   comparison; only the current rule is asserted.
+- `response::calm_reference`: paired three-minute report reading at fixed 200 ms cost, with the
+  cache. Reports mood changes and false sad entries per minute before and after. False sad counts
+  entries into sad, not seconds spent sad. Current rules must also pass the existing mean/per-speaker
+  change ceilings on this fixed clock, so live scheduling differences cannot hide a regression.
 - `neutral_reading_and_cpu_paced`: three minutes for each of four report ARCTIC speakers, neutral
   sentences looped in real time through `Emotion::process`, at live measured cost. Basic and model
   runs are separate. There are no other measurements running during this CPU test. The model gate
   is at most 4 mood changes a minute on average and 5 for any speaker. Each speaker has only 74 to
   82 s of unique speech looped to 180 s; the result resolves .33 changes/minute.
-  Worst lag must remain <1 s and process CPU share averaged per instance <=20% of one core.
+  False sad entries per minute are printed separately. Worst lag must remain <1 s and process CPU
+  share averaged per instance <=20% of one core.
+- `response::consumer_reference`: report ordinal 2, 40 s neutral then 8 s happy, 40 s neutral then
+  8 s angry, 40 s neutral then 8 s sad, and 12 s silence. Prints the source-time mood transitions
+  for comparison with the same temporary joined WAV through the built binary. This uses the RMS
+  proxy and fixed 200 ms cost; the binary uses the real speech gate and measured cost.
 - `silence_returns_to_neutral`: after a real non-neutral mood, silence returns to neutral within
   12 s in both modes.
 - `laughter_stream`: five-second ESC clips streamed at normal simulated cost. Recall >=70%,
@@ -70,12 +83,20 @@ awb/bdl/clb. It compares full-learning windows (6, 10, 16) against expressive we
 sweeps sd floors, probability floors, sensitivity and calm learning, compares calm-reading change
 rates on the simulated clock, and checks whether loud, high speech can rescue missed happy clips.
 
+For the sad task's focused probes, set `MOPE_VOICE_TUNE_ONLY=1` and run the ignored
+`emotion::evaluation::response::streaming_response` and `atypical_start_recovers` library tests.
+`MOPE_VOICE_VARIANT=before|after` selects one reference. `MOPE_VOICE_DIAG=1` prints numeric window
+scores, probabilities, reconstructed unsmoothed S/arousal, neutral cancellation, and per-trial
+speaker ordinals and delays. Detailed window diagnostics are tuning-only. No text model output or
+source identities are printed. `response::grid_experiment_sad` compares tuning clip scores and
+simulated tuning reading; the full run excludes it through `--skip grid_experiment`.
+
 The chosen settings and the tuning figures are in
 [voice plan section 5](../docs/plans/voice.md#5-emotion-to-mood).
 
 ## Results
 
-Before (the rules on `main`) and after are in
+The latest task-start/current table and historical `main`/emo2 table are in
 [voice plan section 8](../docs/plans/voice.md#8-test-plan).
 
 ## Limits

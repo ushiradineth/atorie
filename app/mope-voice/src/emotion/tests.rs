@@ -1170,3 +1170,92 @@ fn strong_absolute_model_evidence_has_visible_intensity_with_a_flat_baseline_sco
         assert!((out.level - 0.7).abs() < 0.001, "{}", out.level);
     }
 }
+
+#[test]
+fn dominant_sad_alone_cannot_replace_relative_and_arousal_evidence() {
+    let params = Params::default();
+    let t = Tune::default();
+    let ready = rules::Ready {
+        angry: true,
+        sad: true,
+        surprise: true,
+        basic: true,
+    };
+    // Prosody -.1, model arousal -.8: combined arousal -.45.
+    let mut z = [-0.1, -0.1, -0.1, 0., 1.6, 0., 0., 0.];
+    let sad = [0.001, 0.2, 0.001, 0.01, 0.001];
+    let choose = |z, p| rules::choose(z, &p, Mode::Model, &t, ready, &params);
+    assert_eq!(choose(z, sad), Mood::Neutral);
+    z[..3].fill(-1.);
+    assert_eq!(choose(z, sad), Mood::Sad);
+    z[4] = 0.;
+    assert_eq!(choose(z, sad), Mood::Neutral);
+    z[4] = 1.6;
+    let mut below_floor = sad;
+    below_floor[1] = 0.04;
+    assert_eq!(choose(z, below_floor), Mood::Neutral);
+    let mut neutral = sad;
+    neutral[3] = 0.3;
+    assert_eq!(choose(z, neutral), Mood::Neutral);
+    z[..3].fill(1.);
+    assert_eq!(choose(z, sad), Mood::Neutral);
+}
+
+#[test]
+fn rising_happy_evidence_names_hype_during_neutral_evidence_and_a_rival_hold() {
+    let params = Params::default();
+    let t = Tune {
+        hold: 20.,
+        ..Tune::default()
+    };
+    let mut r = Rules::default();
+    r.update(
+        [2., 2., 2., 0., 0., 4., 0., 0.],
+        [0.001, 0.001, 0.4, 0.01, 0.001],
+        1.,
+        &params,
+    );
+    assert_eq!(
+        r.tick(16000, 0., Mode::Model, &t, &params, true, None, 16000)
+            .mood,
+        Mood::Angry
+    );
+    let z = [3., 3., 3., 3., 0., 0., 0., 0.];
+    let p = [0.04, 0.001, 0.001, 0.3, 0.001];
+    assert!(rules::neutral_evidence(&p, &params));
+    r.update(z, p, 2., &params);
+    assert_eq!(
+        r.tick(48000, 0., Mode::Model, &t, &params, true, None, 16000)
+            .mood,
+        Mood::Hype
+    );
+    // The same happy answer at an ordinary pitch/level must not override neutral.
+    let mut quiet = Rules::default();
+    quiet.update([0., 0., 0., 3., 0., 0., 0., 0.], p, 1., &params);
+    assert_eq!(
+        quiet
+            .tick(16000, 0., Mode::Model, &t, &params, true, None, 16000)
+            .mood,
+        Mood::Neutral
+    );
+    let disabled = Tune {
+        allow: vec![Allowed::Sad],
+        ..t
+    };
+    let mut r = Rules::default();
+    r.update(z, p, 1., &params);
+    assert_eq!(
+        r.tick(
+            16000,
+            0.,
+            Mode::Model,
+            &disabled,
+            &params,
+            true,
+            None,
+            16000
+        )
+        .mood,
+        Mood::Neutral
+    );
+}

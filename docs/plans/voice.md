@@ -330,8 +330,15 @@ pH, pS, pA, pN, pU are probabilities.
 
 `s` is `voiceSense`. An answer is **dominant** when its probability is above each of the other four.
 
-**Neutral evidence:** pN is at least .1 and dominant. The mood is neutral at once. It wins over
-`voiceHold` and over a running surprise, and `voiceSense` does not move it.
+**Neutral evidence:** pN is at least .1 and dominant. The mood is neutral at once, except for
+the rising happy evidence below. It wins over `voiceHold` and over a running surprise.
+`voiceSense` does not move the neutral probability floor.
+
+**Rising happy evidence:** H > 2/s, prosody arousal > 1.5/s, combined arousal > .8/s,
+pH >= .02, and pH exceeds pS, pA and pU. If happy or hype is enabled, choose hype when enabled,
+otherwise happy. This evidence bypasses neutral cancellation, competing margins and a rival hold.
+It targets happy windows spent waiting in neutral, angry or surprised during the tuning trials.
+Baseline learning still uses the original neutral-evidence rule.
 
 Otherwise each mood has a condition. `k` is 1 to enter and .5 to stay:
 
@@ -344,7 +351,8 @@ Otherwise each mood has a condition. `k` is 1 to enter and .5 to stay:
 | surprised | U > 1.5 k/s | pU >= .02 k | U - 1.5/s |
 
 This absolute route covers speech that the model names clearly while the z-score barely moves, for
-example a speaker who sounded much the same in the earlier windows. Sad has no such route.
+example a speaker who sounded much the same in the earlier windows. Sad still requires its
+relative rise. An unguarded absolute sad route failed recovery on tuning speakers.
 
 The candidate is the passing mood with the largest positive margin among happy, angry, sad and
 surprised. A happy candidate becomes hype when hype is allowed and arousal is above .8/s. A mood that
@@ -354,7 +362,7 @@ or lower before it can happen again. Laugh is separate: row 2 laughter probabili
 
 ### Stability and intensity
 
-From neutral, the candidate is taken at once, and a surprise interrupts any mood. Other moods are
+From neutral, the candidate is taken at once. A surprise or rising happy evidence interrupts a mood. Other moods are
 held for `voiceHold`, default 4 s. After the hold, a different candidate replaces the mood if its
 margin is more than .4 larger; if not, the mood ends when it fails its condition at `k` = .5. Four
 things end a mood during the hold: neutral evidence, 10 s without confirmed speech, moods switched
@@ -395,8 +403,9 @@ hash split and ARCTIC tuning speakers are awb, bdl and clb. Settings were chosen
 speakers only. MELD is reporting only. Report speakers were visible while earlier versions were
 chosen, so this is not an untouched benchmark.
 
-On the tuning half the rules above name a mood on 44% of emotional clips, 87% of named moods are
-right, 98% of neutral clips stay neutral and balanced accuracy is .547. All 54 recovery cases pass.
+The sad task experiments and latest tuning/report figures are in section 8. The following
+paragraph records the earlier emo2 selection. Sad retains the task-start rule: the tested changes
+that improved recognition failed recovery or calm reading.
 
 The emo2 aim of a median delay of 4 s or less to happy or hype was **not met** on tuning speakers:
 4.4 s with 6 of 9 heard. Three further settings were tried. A happy floor of .045 changed nothing
@@ -564,7 +573,10 @@ The drawn result is in `docs/reference/` (`mouths.png`, `moods.png`, `moods-by-o
 
 ## 8. Test plan
 
-No person needed. `cargo test` uses small committed clips; the larger sets run from a script and are never committed.
+`cargo test` uses small committed clips; the larger sets run from a script and are never committed.
+**Live speech is untested** until the manager checks the owner on their Windows PC: five tries each
+of happy or excited, angry and sad, followed by five minutes of normal talk. Recorded clips do not
+prove the owner target of 10/15 correct within 4 s with at least 3/5 for each mood.
 
 | Clip source | Licence | Use |
 |---|---|---|
@@ -612,7 +624,183 @@ No person needed. `cargo test` uses small committed clips; the larger sets run f
 | Unusual 5 s opening, then neutral speech, per report speaker | neutral within 30 s, >= 90% neutral in the last minute | 24 of 24, worst 95%, slowest 13.1 s |
 | Saved profile that no longer fits, then neutral speech | same | 24 of 24, worst 98%, slowest 8.0 s |
 
-### Emo2 before/after, sensitivity 1
+### Sad task, 2026-12-29
+
+The target is not met. Parameters were chosen only on the nine tuning speakers. No further search
+used the eight report speakers. Before means the rules at task start, `be0332d`, frozen in
+`response::task_before`; the older emo2 comparison below uses `main` instead. All response figures
+use sensitivity 1, contiguous 16 ms blocks, the RMS speech proxy, and fixed analysis costs. Each
+speaker has one deterministic trial per emotion and cost, not five independent attempts. Audio
+latencies omit inference and presentation time. No scheduling, window length or speech minimum changed.
+
+#### What blocks sad on tuning speakers
+
+These are the four analysed windows in the first 4 s, at 200 ms cost. S and arousal are smoothed.
+The floor column counts windows with pS < .05; neutral counts immediate cancellations. Several
+conditions can block the same window. Ordinals follow stable speaker order within the tuning split.
+
+| Ordinal | Sad onset: S range; arousal range | Floor / neutral blocks | After 60 s sad: S range; arousal range | Floor / neutral blocks |
+|---:|---|---|---|---|
+| 1 | -.34 to 1.27; .00 to .42 | 4 / 3 | -.24 to 1.73; -.56 to .48 | 3 / 1 |
+| 2 | -.87 to 1.97; -.27 to .07 | 2 / 2 | .16 to 1.14; -.46 to -.27 | 0 / 2 |
+| 3 | -.11 to 1.40; -.27 to .17 | 0 / 2 | .53 to .93; -.07 to .34 | 0 / 0 |
+| 4 | -.08 to 1.10; .23 to .54 | 0 / 1 | .29 to .74; -.17 to .11 | 0 / 0 |
+| 5 | -2.02 to .86; -.30 to .62 | 1 / 2 | -.30 to .36; -.62 to .62 | 0 / 0 |
+| 6 | -.69 to 1.20; -.31 to .70 | 0 / 1 | .28 to .82; -.15 to .33 | 0 / 0 |
+| 7 | .15 to 1.53; -1.84 to -.63 | 0 / 1 | -.85 to .88; -.65 to .01 | 0 / 0 |
+| 8 | .44 to 1.69; -.78 to 1.04 | 1 / 3 | .18 to .73; -.21 to 1.08 | 1 / 4 |
+| 9 | -.94 to 1.45; -.19 to .20 | 3 / 3 | -.13 to 1.01; -.50 to .29 | 0 / 0 |
+
+Only ordinal 7 reaches sad within 4 s. Ordinals 2, 3 and 9 reach it later, at 4.368, 6.384 and
+6.384 s. All other onset trials miss the ten-second interval. At onset, ordinal 2 is blocked by
+arousal once S passes; ordinal 8 first passes the relative/arousal pair but neutral cancels it,
+then arousal blocks it. The other misses have insufficient S as well as arousal or floor blocks.
+After a minute, eight speakers never exceed S=1.5 in those four windows. Ordinal 1 exceeds it only
+when arousal fails. The relative contrast against the adaptive baseline is insufficient. These different windows do
+not isolate adaptation from clip differences; slowing expressive learning alone did not recover
+it safely. Reconstructed unsmoothed scores show no missed four-second trial
+where smoothing alone hid an otherwise passing relative/arousal pair without another block.
+The consecutive guard already needs just one model window.
+
+Happy tuning windows show another delay: some clear happy windows occur by 3.360 s but neutral
+cancellation or an earlier angry/surprised hold defers them. Rising happy evidence addresses that
+waiting. It does not shorten the 3 s window or the one-second minimum cadence.
+
+#### Tuning trade-offs
+
+| Setting | Sad onset within 4 s | Sad after minute within 4 s | Recovery | Decision |
+|---|---:|---:|---|---|
+| Task start | 1/9 | 0/9 | 54/54 | Reference |
+| Dominant SAD > .10, no relative/arousal guard | 8/9 | 8/9 | fails, worst neutral tail 30% | Reject |
+| Absolute floor .30 alone | 6/9 | 7/9 | fails, worst tail 39% | Reject |
+| Floor .30, S > .5, arousal < .5 | 6/9 | 7/9 | fails, worst tail 50% | Reject |
+| Floor .30, S > 1, arousal < .5 | 5/9 | 2/9 | 37/54, worst tail 82% | Reject |
+| Floor .30, S > 1, arousal < 0 | 4/9 | 2/9 | 37/54, worst tail 85% | Reject |
+| Floor .10, S > 1.5, arousal < .5 | 3/9 | 1/9 | 52/54 | Reject |
+| Same, expressive learning weight .01 | 3/9 | 2/9 | 51/54 | Reject |
+| Floor .10, S > 1.5, arousal < -.25 | 3/9 | 0/9 | 52/54 | Reject |
+| Floor .10, S > 1.5, arousal < -.4, happy evidence | 2/9 | 0/9 | 54/54 | Reject: report calm reading >5 changes/min |
+
+The guarded happy change hears tuning happy/hype within 4 s for 8/9, up from 3/9; ten-second hits rise
+from 6/9 to 9/9 and median delay falls from 4.376 to 3.360 s. Sustained happy stays 8/9 within 4 s.
+Anger stays 9/9 at onset and 8/9 within 4 s after a minute. With sad reverted, tuning sad stays
+1/9 within 4 s at onset and 0/9 after a minute. Clip coverage is 44.10%, precision 87.69%, neutral
+retention 97.88% and balanced accuracy .5485. Tuning calm reading has unchanged
+change rates of 1.33, 2.00 and 1.67 per minute, with zero false sad entries, on awb, bdl and clb.
+Three different broader sad ideas failed to produce a safe target setting. Search stopped.
+The last sad candidate also raised ksp false sad entries from .67 to 1.67 per minute on the fixed
+200 ms clock, and changes from 3.33 to 5.33 per minute, above the existing ceiling of 5. Its sad
+changes were reverted in full. Only guarded happy evidence remains; the final run below verifies
+that subset.
+
+#### Report speakers, before and after
+
+Each cell contains the number heard within 4 s, then within 10 s. Every row has eight speakers.
+Before is the task-start rule. After is the final happy-only change. No previously detected
+happy/hype or angry speaker is lost at either deadline or cost, checked by ordinal.
+
+| Cost | Emotion so far | Mood | Before: 4 s; 10 s | After: 4 s; 10 s | Before / after median s |
+|---:|---:|---|---|---|---|
+| 200 ms | 0 s | happy-or-hype | 3; 8 | 3; 8 | 4.368 / 4.368 |
+| 200 ms | 0 s | angry | 7; 7 | 7; 7 | 2.352 / 2.352 |
+| 200 ms | 0 s | sad | 1; 4 | 1; 4 | 5.376 / 5.376 |
+| 200 ms | 60 s | happy-or-hype | 5; 5 | 5; 5 | 1.792 / 0.000 |
+| 200 ms | 60 s | angry | 6; 7 | 6; 7 | 1.808 / 1.808 |
+| 200 ms | 60 s | sad | 1; 1 | 1; 1 | 0.000 / 0.000 |
+| 500 ms | 0 s | happy-or-hype | 2; 6 | 2; 6 | 4.736 / 4.736 |
+| 500 ms | 0 s | angry | 5; 6 | 5; 6 | 2.224 / 2.224 |
+| 500 ms | 0 s | sad | 1; 2 | 1; 2 | 3.480 / 3.480 |
+| 500 ms | 60 s | happy-or-hype | 6; 6 | 6; 6 | 2.016 / 1.504 |
+| 500 ms | 60 s | angry | 4; 5 | 4; 5 | 0.000 / 0.000 |
+| 500 ms | 60 s | sad | 1; 1 | 1; 1 | 0.000 / 0.000 |
+
+Sustained happy already present at the boundary rises from 2/8 to 3/8 at normal cost. Its zero
+median is retention, not a new onset. Happy onset stays at 3/8 within 4 s, below the required 7/8.
+Sustained happy stays 5/8, below 6/8. Sad onset and retention stay 1/8, below 60%.
+
+| Clip metric, report speakers | Before | After |
+|---|---:|---:|
+| Acted emotional coverage | 36.22% | 36.59% |
+| Acted named precision | 88.70% | 88.62% |
+| Acted neutral retained | 98.05% | 98.05% |
+| Acted balanced accuracy | .4953 | .4976 |
+| MELD balanced accuracy | .3531 | .3531 |
+| MELD neutral retained | 79.04% | 79.04% |
+| MELD named precision | 43.20% | 43.20% |
+| Basic hype on acted happy/angry | 25.42% | 25.42% |
+| Basic hype on acted neutral/sad | .11% | .11% |
+| Basic hype on MELD neutral | 5.20% | 5.20% |
+
+The 45% coverage target remains unmet, so the regression gate stays at 33%. These clip scores use
+176 acted and 260 conversational report clips and average ten deterministic orders. Every one of
+the 48 report recovery cases passes. Worst final-minute neutral fractions and slowest recovery are
+unchanged: fresh happy/angry/sad 95%/95%/98.3% and 13.128/8.088/5.016 s; saved profiles
+98.3%/100%/100% and 8.048/8.048/5.024 s.
+
+Paired calm reading at fixed 200 ms cost, three minutes each:
+
+| Speaker | Before / after changes/min | Before / after false sad entries/min |
+|---|---|---|
+| jmk | 2.33 / 2.33 | .33 / .33 |
+| ksp | 3.33 / 3.33 | .67 / .67 |
+| rms | 2.00 / 2.00 | 0 / 0 |
+| slt | 2.00 / 2.00 | 0 / 0 |
+| Mean | 2.42 / 2.42 | .25 / .25 |
+
+False sad means a new entry into sad on labelled neutral speech, not seconds spent sad. Both the
+fixed-clock and paced checks enforce at most 4 changes/min on average and 5 for every speaker.
+Final paced reading, cache disabled, one isolated release run on arm64 macOS:
+
+| Mode | Speaker | Changes/min | False sad entries/min | Runs | Worst lag |
+|---|---|---:|---:|---:|---:|
+| Basic | jmk | .67 | 0 | 177 | 11 ms |
+| Basic | ksp | .67 | 0 | 177 | 129 ms |
+| Basic | rms | 0 | 0 | 177 | 128 ms |
+| Basic | slt | 0 | 0 | 177 | 128 ms |
+| Model | jmk | 3.00 | .67 | 169 | 222 ms |
+| Model | ksp | 4.00 | 1.00 | 169 | 292 ms |
+| Model | rms | 2.00 | 0 | 169 | 287 ms |
+| Model | slt | 3.33 | .33 | 169 | 286 ms |
+
+Mean changes/min are .33 basic and 3.08 model. CPU share per instance is .42% and 19.09% of one
+core respectively, below 20%. Maximum model run cost is 237 ms. Worst lag is below one second.
+Paced false sad averages .50 entries/min in model mode. The paired fixed-cost before/after figure
+is .25 entries/min; the measured-cost schedule samples different windows, so these are separate
+measurements. There was no fresh paced task-start run, and no claim of a CPU improvement.
+
+The final `voice-eval.sh --full` exits 0: rules/model reference, engine integration, corpus,
+response, recovery, both calm-reading checks, joined reference, laughter and silence all pass.
+The model hash is verified by the script. Laughter stays 22/30, with 0/30 keyboard, mouse and
+breathing, 1/30 coughing, and zero speech-clip laughter. Silence returns neutral in 10 s in both
+modes. Passing these regression checks does not satisfy the unmet emotion targets above.
+
+#### Built consumer and limits
+
+A temporary 156 s WAV joins the report ordinal 2 neutral/emotion clips in the same stable order:
+40 s neutral, 8 s happy, 40 s neutral, 8 s angry, 40 s neutral, 8 s sad, then 12 s silence.
+The release `mope-voice --wav FILE --model FILE` receives the section 6/SPEC start-up tune line,
+sensitivity 1 and hold 4, with every mood enabled. No profile is loaded. It runs in real time,
+using the real speech gate and measured model cost, without the test cache. The reference uses
+`Emotion::process` with the RMS proxy and fixed 200 ms cost.
+
+| Mood | Emotion onset | Reference first mood | Real stdout first mood | Real delay |
+|---|---:|---:|---:|---:|
+| happy or hype | 40 s | 44.368 s | 44.410 s | 4.410 s |
+| angry | 88 s | 89.728 s | 89.910 s | 1.910 s |
+| sad | 136 s | 139.120 s | 139.255 s | 3.255 s |
+
+The child emitted real `mood` JSON lines with level 1 for each of these moods. Neutral returned at
+154.026 s, compared with reference 154.000 s. Stderr was empty, stdin close exited 0 in .023 s,
+and the temporary WAV was deleted. This checks the consumer path, not accuracy on another set of
+speakers; even this happy trial misses 4 s. The overlay was not checked in this sandbox.
+
+The final project check passes format, clippy, workspace Rust tests and the Windows cross-build.
+The script exits 1 because the Node browser checks have no available Chrome-family browser with
+CHROME unset. Those browser checks were not run; the reviewer owns them. One earlier concurrent
+debug pacing test failed its wall-clock budget; the subsequent project Rust run passes it.
+Live speech on the owner's Windows PC remains untested.
+
+### Historical emo2 before/after, sensitivity 1
 
 Measured 2026-12-29 on arm64 macOS with `tools/voice-eval.sh --full`, with other work running on the
 machine. **Before** is the rules on `main`, replayed by the same harness on the same audio and
