@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/brand/icon-white.svg">
-    <img src="docs/brand/icon-black.svg" alt="Atorie logo: 手, the character for hand, in a ring with cat ears" width="128" height="128">
+    <img src="docs/brand/icon-black.svg" alt="Atorie logo: 手, the character for hand" width="128" height="128">
   </picture>
 </p>
 
