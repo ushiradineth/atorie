@@ -18,7 +18,7 @@
 //   calibfail on|off      while on, a calibration ends "failed"
 //   drop                  closes every socket, so pages must reconnect
 //
-// Protocol: docs/SPEC.md and docs/plans/mope-v1.md. Validation mirrors app/mope/src/config.rs and protocol.rs.
+// Protocol: docs/SPEC.md and docs/plans/atorie-v1.md. Validation mirrors app/atorie/src/config.rs and protocol.rs.
 // Not here: presets and /export (only the real app has them; the panel gets an error for them).
 import http from 'node:http';
 import { createHash, randomBytes } from 'node:crypto';
@@ -135,7 +135,7 @@ const stateMsg = () => ({ t: 'state', ...live, voice: voice.on });
 const micsMsg = () => ({ t: 'mics', list: voice.mics, selected: voice.selected });
 const configMsg = () => ({ t: 'config', ...config });
 
-// what a socket gets when it connects: the same order as app/mope/src/app.rs
+// what a socket gets when it connects: the same order as app/atorie/src/app.rs
 function snapshot(role) {
   const out = [configMsg(), stateMsg()];
   if (voice.on) out.push(voice.mood, { t: 'laugh', on: voice.laugh });

@@ -1,5 +1,5 @@
 {
-  description = "Mope development shell: Rust (host and Windows cross), Node";
+  description = "Atorie development shell: Rust (host and Windows cross), Node";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
@@ -50,7 +50,7 @@
               if [ -z "''${CHROME:-}" ]; then
                 export CHROME="$(${pkgs.findutils}/bin/find -L ${browsers} -type f -name chrome-headless-shell -print -quit)"
               fi
-              echo "mope shell: $(rustc --version), node $(node --version)"
+              echo "atorie shell: $(rustc --version), node $(node --version)"
             '';
           };
         });

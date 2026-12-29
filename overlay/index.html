@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Desk buddy prototype</title>
-<meta name="claude:search" content="An interactive 3D streamer avatar prototype. Mope, a sleepy round character in round glasses, sits at a desk at night, and its floating hands follow your mouse and press keys as you type. It has messy black hair, gold goggles and a big white sweater, with a black cat beside it in a workshop of turning wooden cogs. Swap hats, and switch mood, and between a workshop, a bedroom and an overlay on a blocky game scene. Similar to a VTuber or input-overlay desk pet.">
+<meta name="claude:search" content="An interactive 3D streamer avatar prototype. Shu, a sleepy round character in round glasses, sits at a desk at night, and its floating hands follow your mouse and press keys as you type. It has messy black hair, gold goggles and a big white sweater, with a black cat beside it in a workshop of turning wooden cogs. Swap hats, and switch mood, and between a workshop, a bedroom and an overlay on a blocky game scene. Similar to a VTuber or input-overlay desk pet.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link href="https://fonts.googleapis.com/css2?family=Grandstander:wght@500;700&display=swap" rel="stylesheet">
 <style>
@@ -39,9 +39,9 @@ body.stream.over{background:transparent!important}
 </head>
 <body>
 <header>
-<h1>Mope</h1>
+<h1>Atorie</h1>
 <div class="set" role="group" aria-label="Mood" id="mood"><button data-v="auto">Auto</button><button data-v="sad">Gloomy</button><button data-v="hype">Hype</button><button data-v="sleep">Sleepy</button></div>
-<div class="set" role="group" aria-label="Scene" id="scene"><button data-v="shop">Workshop</button><button data-v="room">Bedroom</button><button data-v="clean">Just Mope</button><button data-v="over">Over a game</button></div>
+<div class="set" role="group" aria-label="Scene" id="scene"><button data-v="shop">Workshop</button><button data-v="room">Bedroom</button><button data-v="clean">Just Shu</button><button data-v="over">Over a game</button></div>
 <div class="set"><button id="demo" aria-pressed="false">Type for me</button></div>
 </header>
 <div id="desk"><canvas id="game" aria-label="Made-up blocky game scene"></canvas></div>
@@ -57,7 +57,7 @@ body.stream.over{background:transparent!important}
 <script>
 {
 const T=window.THREE,$=i=>document.getElementById(i),stage=$('stage'),foot=document.querySelector('footer');
-const query=new URLSearchParams(location.search),STREAM=query.has('stream')||!!window.MOPE_EXPORT;const LS=STREAM?{}:localStorage;document.body.classList.toggle('stream',STREAM);
+const query=new URLSearchParams(location.search),STREAM=query.has('stream')||!!window.ATORIE_EXPORT;const LS=STREAM?{}:localStorage;document.body.classList.toggle('stream',STREAM);
 const calm=STREAM?{matches:false}:matchMedia('(prefers-reduced-motion: reduce)');
 let ren;
 try{ren=new T.WebGLRenderer({antialias:true,alpha:true})}catch(e){$('hint').textContent='This page needs WebGL, which is off or unavailable in this browser.';throw e}
@@ -77,7 +77,7 @@ const flat=c=>new T.MeshBasicMaterial({color:c});
 // recolourable materials, by colour key. dye() sets them from the palette
 const paints={},reg=(k,m)=>((paints[k]||(paints[k]=[])).push(m),m);
 let palette={};
-const rgb=hex=>parseInt(hex.slice(1),16),colorOf=k=>palette[k]||MOPE_OPTIONS.colors[k];
+const rgb=hex=>parseInt(hex.slice(1),16),colorOf=k=>palette[k]||ATORIE_OPTIONS.colors[k];
 const hull=t=>{const m=new T.MeshBasicMaterial({color:INK,side:T.BackSide,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:4});
   m.onBeforeCompile=s=>{s.vertexShader=s.vertexShader.replace('#include <begin_vertex>','vec3 transformed=position+normalize(normal)*'+t.toFixed(3)+';')};
   m.customProgramCacheKey=()=>'hull'+t;m.userData.outline=t;return m};
@@ -163,7 +163,7 @@ const makeFace=(h,D,skin,o)=>{const {ex=.42,ey=.02,my=-.28,frame=INK,blush=0xe58
 const buddies={},hats={},swing=[],fan={};
 const plaster=()=>{const g=new T.Group();[.6,-.6].forEach((a,i)=>{const b=box(.34,.1,.03,flat(0xf2c9a0),.014);b.rotation.z=a;b.position.z=i*.012;g.add(b)});return g};
 
-{ // Mope: a slumped dusk-blue blob whose floppy tip shows its mood
+{ // Shu: a slumped dusk-blue blob whose floppy tip shows its mood
 const g=new T.Group(),h=new T.Group(),skin=reg('skin',toon(0xd99f78)),D=[1.42,1.2,1.16];g.add(h);
 const sg=new T.SphereGeometry(1,64,44),p=sg.attributes.position;
 for(let i=0;i<p.count;i++){let x=p.getX(i),y=p.getY(i),z=p.getZ(i);if(y<-.55)y=-.55+(y+.55)*.18;const w=1+.07*Math.max(0,-y);p.setXYZ(i,x*D[0]*w,y*D[1],z*D[2]*w)}sg.computeVertexNormals();sg.userData.radii=[D[0]*.97,D[1]*.97,D[2]*.97];sg.userData.above=-.45;h.add(solid(sg,skin));
@@ -246,7 +246,7 @@ const hand=q=>{const o=new T.Group(),p=new T.Group();o.add(p);p.scale.setScalar(
   o.userData.f=f;
   return o};
 h.userData.plaster.visible=false;
-buddies.mope={g,h,D,...makeFace(h,D,skin,{blush:0,lid:.31}),hands:[hand(-1),hand(1)],y:.66,tick(t,dt,s){g.scale.set(1+s.sad*.05-s.hype*.03,1-s.sad*.08+s.hype*.06,1)}};
+buddies.hero={g,h,D,...makeFace(h,D,skin,{blush:0,lid:.31}),hands:[hand(-1),hand(1)],y:.66,tick(t,dt,s){g.scale.set(1+s.sad*.05-s.hype*.03,1-s.sad*.08+s.hype*.06,1)}};
 }
 // ---- workshop: brick, wooden cogs that spin as he types, a jet blueprint, lanterns
 const shop=new T.Group(),cogs=[],lights=[];scene.add(shop);
@@ -301,7 +301,7 @@ const MY=-.28,MN=32,MR=10,INKR=.022;
 {const random=Math.random;let uuid=0;
  // Three's constructors generate random UUIDs. Isolate those from the existing blink/demo sequence.
  try{Math.random=()=>((uuid=(uuid+0x9e3779b9)>>>0)/4294967296);
- const B=buddies.mope;V.root=new T.Group();B.h.add(V.root);V.root.visible=false;
+ const B=buddies.hero;V.root=new T.Group();B.h.add(V.root);V.root.visible=false;
  // One mouth for talking and moods. It sits where the smile does, in the same frame; closed it is the smile.
  const mouth=V.mouth=stick(new T.Group(),0,MY,B.D,.02);V.root.add(mouth);
  const mesh=(points,index,material)=>{const g=new T.BufferGeometry();g.setAttribute('position',new T.BufferAttribute(new Float32Array(points*3),3));g.setIndex(index);
@@ -351,8 +351,8 @@ const buddy=window.buddy={
   mouse(x,y){wake();inp.x=x*2-1;inp.y=y*2-1;inp.mt=inp.last=now()},
   click(d){wake();inp.click=d?1:0;inp.mt=inp.last=now()},
   key(code,d){wake();const k=keys[code]||keys[anyKey[code.length%4]],u=k.userData;if(d){if(!u.held.has(code)){inp.heat=Math.min(1.25,inp.heat+.075);hit(k)}u.held.add(code);inp.kt=inp.last=now();if(u.col>6.9)inp.rt=now()}else u.held.delete(code);u.down=u.held.size?1:0}};
-let wearing='shu',who='mope',mood='auto',over=false,demo=null,touched=false;
-const character=window.MOPE_CHARACTER;
+let wearing='shu',who='hero',mood='auto',over=false,demo=null,touched=false;
+const character=window.ATORIE_CHARACTER;
 const voice={on:false,open:0,v:[1,0,0,0,0],mood:'neutral',level:0,laugh:false,laughLevel:1,
   mouth:0,wide:0,shape:[1,0,0,0,0],moods:{happy:0,surprised:0,hype:0,angry:0,laugh:0},said:0,speak:0,frown:0,gape:0,chuckle:0,talk:0,follow:0,tilt:0,phrase:0,lastOpen:0,enabled:true};
 // The panel's Mouth size. The voice program already multiplies `open` by it, so the overlay divides it
@@ -400,11 +400,11 @@ function step(){if(over){di++;if(di%4===0){held.forEach(c=>buddy.key(c,false));h
 $('demo').onclick=()=>{touched=true;setDemo(!demo)};
 
 // ---- colours: every registered material follows the palette; shades keep their offset from the parent colour
-function tintFrom(key,parent,base){const d=rgb(MOPE_OPTIONS.colors[parent]),o=rgb(colorOf(parent));
+function tintFrom(key,parent,base){const d=rgb(ATORIE_OPTIONS.colors[parent]),o=rgb(colorOf(parent));
   const ch=sh=>Math.max(0,Math.min(255,((base>>sh)&255)+((o>>sh)&255)-((d>>sh)&255)));
   for(const m of paints[key]||[])m.color.setHex((ch(16)<<16)|(ch(8)<<8)|ch(0))}
 function dye(){
-  for(const k in MOPE_OPTIONS.colors)for(const m of paints[k]||[])m.color.setHex(rgb(colorOf(k)));
+  for(const k in ATORIE_OPTIONS.colors)for(const m of paints[k]||[])m.color.setHex(rgb(colorOf(k)));
   tintFrom('bag','skin',0xb06f5c);tintFrom('keyTop','keys',0x50505b);
   tintFrom('voiceBlush','skin',0xe58fae);
   HOT.setHex(rgb(colorOf('keyGlow')));
@@ -416,7 +416,7 @@ function dye(){
 const pick=(id,val,fn)=>{const el=$(id),set=v=>{el.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===v));fn(v,ready);try{LS['buddy3-'+id]=v}catch(e){}};
   el.onclick=e=>{const b=e.target.closest('button');if(b){set(b.dataset.v);if(e.detail)b.blur()}};
   let v=val;try{v=LS['buddy3-'+id]||val}catch(e){}let ready=false;set(el.querySelector('[data-v="'+v+'"]')?v:val);ready=true;return set};
-scene.add(buddies.mope.g,...buddies.mope.hands);
+scene.add(buddies.hero.g,...buddies.hero.hands);
 const allKeys=[...new Set(Object.values(keys))];
 
 // ---- drawing cost
@@ -739,7 +739,7 @@ function warm(){
 // The triangles no pose can show are found afterwards, a little at a time, so that he shows up at once.
 // Leaving them out changes no pixel.
 function* pruning(){
- const B=buddies.mope,head=[{o:B.g,at:[[0,1.12,-1.3]]},{o:B.h,x:[-.6,.7],y:[-.7,.7],z:[-.4,.4]}],body={o:B.g,at:[[0,1.02,-1.25],[0,1.3,-1.5]]};
+ const B=buddies.hero,head=[{o:B.g,at:[[0,1.12,-1.3]]},{o:B.h,x:[-.6,.7],y:[-.7,.7],z:[-.4,.4]}],body={o:B.g,at:[[0,1.02,-1.25],[0,1.3,-1.5]]};
  yield* prune(B.h,{env:head,skip:[...Object.values(hats),...Object.values(fan.hair),B.glasses,...B.eyes,...B.underEyes,...Object.values(B.m),...fan.bags,V.root,B.h.userData.plaster]});
  for(const k in fan.hair)yield* prune(fan.hair[k],{env:head});
  for(const k in hats){const hat=hats[k],tip=hat.userData.tip,env=[...head,{o:hat,x:[-.35,.35],z:[-.35,.35]}];
@@ -774,7 +774,7 @@ function draw(exact){
 }
 let place='shop';const parts=()=>{shadows.force=true;const f=place!=='room';room.visible=place==='room';shop.visible=place==='shop';lamp.visible=!f&&!!show.lamp;deskLantern.visible=f&&!!show.lamp;
   cat.visible=!!show.cat;mug.visible=!!show.coffee;desk.visible=!!show.table;floor.visible=!show.table;pad.visible=mouse.visible=!!show.mouse;kb.visible=!!show.kb;
-  const Hd=buddies.mope.hands;Hd[0].visible=!!show.kb;Hd[1].visible=!!show.mouse;
+  const Hd=buddies.hero.hands;Hd[0].visible=!!show.kb;Hd[1].visible=!!show.mouse;
   const hood=wearing==='hoodie',open=['shu','none','headset','hoodie'].includes(wearing),H=fan.hair;fan.cord.forEach(o=>o.visible=hood);
   H.crown.visible=open;H.sides.visible=!['hoodie','headset','aviator'].includes(wearing);H.fringe.position.set(0,open?0:-.13,open?0:-.03);
   for(const k in hats)hats[k].scale.setScalar(k==='shu'||k==='hoodie'?1:k==='headset'?1.06:1.09);
@@ -899,7 +899,7 @@ function tick(){
     h.p.x=ease(h.p.x,h.t.x,20,dt);h.p.z=ease(h.p.z,h.t.z,20,dt);h.p.y=ease(h.p.y,h.t.y,28,dt);
     const o=B.hands[i];o.position.copy(h.p);o.rotation.z=(h.t.x-h.p.x)*-.35;o.rotation.x=.08+h.tap*.1;o.rotation.y=(i?1:-1)*.1;{const q=1.14*(1+h.tap*.09);o.userData.p.scale.set(q,1.14*(1-h.tap*.2),q)}
     o.userData.f.forEach((f,n)=>f.rotation.x=ease(f.rotation.x,f.userData.x+(onMouse?(n===1?inp.click*.35:0)-.1:n===(h.f??1)?h.tap*.55:-h.tap*.12),30,dt))});
-  buddies.mope.g.updateMatrixWorld();
+  buddies.hero.g.updateMatrixWorld();
   // head: follows the cursor, or glances down at the keys
   const nod=s.sleep*(calm.matches?.5:((t*.16)%1)**2);
   const look0=STREAM&&!tracking&&ambient==='rest'?Math.sin(t*.23):0;
@@ -1200,7 +1200,7 @@ buddy.mouthCheck=()=>{
   scene.updateMatrixWorld(true);cam.updateMatrixWorld(true);
   const visible=V.root.visible&&V.mouth.visible&&V.engaged;
   if(!visible)return {visible:false,violations:[]};
-  const mouth=projectedGeometry(V.mouth),guards=mouthGuards(buddies.mope,mouth,false),violations=[];
+  const mouth=projectedGeometry(V.mouth),guards=mouthGuards(buddies.hero,mouth,false),violations=[];
   const clearance={bridge:guards.bridge.bottom-mouth.top,eyes:guards.eyes.bottom-mouth.top,glasses:guards.glasses.bottom-mouth.top,collar:mouth.bottom-guards.collar.top};
   for(const name of ['bridge','eyes','glasses','collar'])if(clearance[name]<-1e-7)violations.push(name);
   // how far the upper lip's corners sit above its middle (positive is a smile), and whether teeth or tongue show
@@ -1222,7 +1222,7 @@ buddy.picture=()=>{
     if(!n.geometry.boundingBox)n.geometry.computeBoundingBox();box.union(n.geometry.boundingBox.clone().applyMatrix4(n.matrixWorld));
   }});return box};
   const bounds=o=>project(worldBounds(o));
-  const B=buddies.mope,face=project(new T.Box3(new T.Vector3(-1.65,-.4,-1.2),new T.Vector3(1.65,1.5,1.5)).applyMatrix4(B.h.matrixWorld));
+  const B=buddies.hero,face=project(new T.Box3(new T.Vector3(-1.65,-.4,-1.2),new T.Vector3(1.65,1.5,1.5)).applyMatrix4(B.h.matrixWorld));
   const frame=[];B.glasses.traverse(o=>{if(o.isMesh&&o.geometry.type==='TorusGeometry'){
     const p=o.geometry.attributes.position,a=o.geometry.index;
     for(let i=0;i<a.count;i+=6){const box=new T.Box3();for(let j=i;j<Math.min(i+6,a.count);j++)box.expandByPoint(new T.Vector3().fromBufferAttribute(p,a.getX(j)).applyMatrix4(o.matrixWorld));frame.push(project(box))}
@@ -1255,7 +1255,7 @@ if(STREAM){setScene('over');
     ws.onopen=()=>wait=500;ws.onclose=()=>{release();buddy.hush();setTimeout(join,wait);wait=Math.min(5000,wait*2)};
     ws.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch(_){return}
       buddy.message(m)}};
-  if(location.protocol.startsWith('http')&&!window.MOPE_EXPORT)join();if(window.MOPE_EXPORT)buddy.apply(window.MOPE_EXPORT)}
+  if(location.protocol.startsWith('http')&&!window.ATORIE_EXPORT)join();if(window.ATORIE_EXPORT)buddy.apply(window.ATORIE_EXPORT)}
 fit();if(!calm.matches&&!STREAM)setDemo(true);frame();
 }
 </script>

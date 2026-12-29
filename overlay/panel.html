@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Mope settings</title>
+<title>Atorie settings</title>
 <style>
 :root{color-scheme:dark;--bg:#1d1b2a;--panel:#27243a;--ink:#f1edff;--dim:#a79fc4;--hot:#ffb84d;--line:#3a3555;--bad:#ff9b8a}
 *{box-sizing:border-box}
@@ -74,7 +74,7 @@ details.fold summary:hover{color:var(--ink)}
 </head>
 <body>
 <main>
-<header><h1>Mope</h1><span id="link">Not connected</span></header>
+<header><h1>Atorie</h1><span id="link">Not connected</span></header>
 <p id="status" role="status" aria-live="polite"></p>
 
 <section aria-labelledby="h-track">
@@ -89,7 +89,7 @@ details.fold summary:hover{color:var(--ink)}
   <label class="row"><span>Voice</span><input type="checkbox" role="switch" id="voice-on"></label>
   <p class="hint" id="voice-state" role="status">Not connected.</p>
   <p id="voice-fault" class="fault" hidden></p>
-  <p id="voice-mode" class="hint" hidden>Basic mode: only calm and excited. For more moods, download the emotion file (see README.txt), name it sensevoice-small.int8.onnx, put it next to mope-voice.exe, then turn voice off and on.</p>
+  <p id="voice-mode" class="hint" hidden>Basic mode: only calm and excited. For more moods, download the emotion file (see README.txt), name it sensevoice-small.int8.onnx, put it next to atorie-voice.exe, then turn voice off and on.</p>
 
   <label class="row"><span>Microphone</span><select id="mic" aria-label="Microphone"></select></label>
   <p class="hint">Speakers can trigger the mouth too. Headphones avoid that.</p>
@@ -123,7 +123,7 @@ details.fold summary:hover{color:var(--ink)}
 
   <details class="fold" id="calibration">
     <summary>Calibration</summary>
-    <p class="hint">About 25 seconds. Mope learns your room's noise and your voice. Voice must be on. Each step lasts its full time: keep making the sound until the timer ends. A quick word fails the step.</p>
+    <p class="hint">About 25 seconds. Atorie learns your room's noise and your voice. Voice must be on. Each step lasts its full time: keep making the sound until the timer ends. A quick word fails the step.</p>
     <ol class="steps" id="calib-steps"></ol>
     <p class="hint" id="calib-note" role="status"></p>
     <div class="buttons"><button id="calib-start" type="button">Start</button><button id="calib-cancel" type="button">Cancel</button><button id="calib-reset" type="button">Reset calibration</button></div>
@@ -175,7 +175,7 @@ details.fold summary:hover{color:var(--ink)}
 <script src="options.js"></script>
 <script>
 (() => {
-const O = window.MOPE_OPTIONS;
+const O = window.ATORIE_OPTIONS;
 const LABEL = {
   wear: { shu: 'You', none: 'Just hair', hoodie: 'Hoodie', beanie: 'Beanie', nightcap: 'Nightcap', headset: 'Headset', aviator: 'Aviator', catcap: 'Cat cap', lantern: 'Lantern hat' },
   mood: { auto: 'Auto', neutral: 'Neutral', happy: 'Happy', angry: 'Angry', surprised: 'Surprised', sad: 'Gloomy', hype: 'Hype', sleep: 'Sleepy' },
@@ -192,12 +192,12 @@ const BASIC_ONLY_HYPE = ['happy', 'angry', 'sad', 'surprised', 'laugh']; // basi
 // source faults: the child stays up but sends no audio, so the level and the mouth stop
 const SOURCE_FAULTS = ['no_mic', 'lost', 'busy', 'denied'];
 const FAULT_TEXT = {
-  no_mic: 'No microphone was found. Plug one in or pick another in the Microphone list below. Mope keeps looking while voice is on.',
-  lost: 'The microphone stopped or was unplugged. Mope keeps trying while voice is on. Check the cable, or pick the microphone again in the list below.',
+  no_mic: 'No microphone was found. Plug one in or pick another in the Microphone list below. Atorie keeps looking while voice is on.',
+  lost: 'The microphone stopped or was unplugged. Atorie keeps trying while voice is on. Check the cable, or pick the microphone again in the list below.',
   busy: 'Another program has the microphone in exclusive mode. Close it, or turn off exclusive mode for this microphone in Windows sound settings.',
-  denied: 'Windows will not give Mope the microphone. Allow desktop apps under Settings > Privacy & security > Microphone. Mope keeps trying while voice is on.',
+  denied: 'Windows will not give Atorie the microphone. Allow desktop apps under Settings > Privacy & security > Microphone. Atorie keeps trying while voice is on.',
   silent: 'The microphone is open but no sound comes in. Check it is not muted and that it is the one picked in the list below.',
-  model_bad: 'The emotion file could not be read, so Mope uses basic mode. Put a good copy of sensevoice-small.int8.onnx next to mope-voice.exe, or delete it. Then turn voice off and on.',
+  model_bad: 'The emotion file could not be read, so Atorie uses basic mode. Put a good copy of sensevoice-small.int8.onnx next to atorie-voice.exe, or delete it. Then turn voice off and on.',
 };
 // calibration steps in the order the app runs them (section 2 of the voice plan)
 const CALIB = [
@@ -456,7 +456,7 @@ $('export').onclick = () => {
   // a download link, so the dock stays on this page
   const a = document.createElement('a');
   a.href = `/export?token=${encodeURIComponent(token)}`;
-  a.download = 'mope.html';
+  a.download = 'atorie.html';
   document.body.append(a);
   a.click();
   a.remove();
@@ -510,7 +510,7 @@ function onCalib(m) {
     voice.cancelling = false;
     voice.calibWeak = false;
     voice.calibEnd = m.step === 'done'
-      ? 'Calibration saved. Mope uses it now.'
+      ? 'Calibration saved. Atorie uses it now.'
       : 'Calibration failed. Your old calibration is kept. Check that the microphone above is the right one, then try again.';
   } else if (!voice.cancelling) {
     // a progress step means the run is still going, so it is not saving (a second panel may have restarted it)
@@ -669,7 +669,7 @@ function renderCalib() {
   $('calib-start').disabled = !linkUp || !voice.on || busy;
   $('calib-cancel').disabled = !linkUp || !busy || voice.cancelling;
   $('calib-reset').disabled = !linkUp || !voice.saved || busy;
-  $('calib-saved').textContent = voice.saved ? 'A calibration is saved and in use.' : 'No calibration saved. Mope uses the default settings.';
+  $('calib-saved').textContent = voice.saved ? 'A calibration is saved and in use.' : 'No calibration saved. Atorie uses the default settings.';
 }
 
 // ---- render the server's config; controls being edited keep their value

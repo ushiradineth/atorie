@@ -40,6 +40,47 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
+name = "atorie"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "directories",
+ "futures-util",
+ "rand 0.10.5",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tower",
+]
+
+[[package]]
+name = "atorie-input"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "windows",
+]
+
+[[package]]
+name = "atorie-voice"
+version = "0.1.0"
+dependencies = [
+ "cpal",
+ "earshot",
+ "hound",
+ "libc",
+ "realfft",
+ "rten",
+ "rten-tensor",
+ "rtrb",
+ "rubato",
+ "serde",
+ "serde_json",
+ "windows",
+]
+
+[[package]]
 name = "audio-codec-algorithms"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -682,47 +723,6 @@ dependencies = [
  "libc",
  "wasi",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "mope"
-version = "0.1.0"
-dependencies = [
- "axum",
- "directories",
- "futures-util",
- "rand 0.10.5",
- "serde",
- "serde_json",
- "tokio",
- "tower",
-]
-
-[[package]]
-name = "mope-input"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "windows",
-]
-
-[[package]]
-name = "mope-voice"
-version = "0.1.0"
-dependencies = [
- "cpal",
- "earshot",
- "hound",
- "libc",
- "realfft",
- "rten",
- "rten-tensor",
- "rtrb",
- "rubato",
- "serde",
- "serde_json",
- "windows",
 ]
 
 [[package]]

@@ -1,5 +1,5 @@
 CMU ARCTIC speech databases: licence (http://festvox.org/cmu_arctic/)
-Copied from app/mope-voice/tests/clips/ATTRIBUTION.md. Applies to the vowel templates in assets/vowels.json, which are derived from it.
+Copied from app/atorie-voice/tests/clips/ATTRIBUTION.md. Applies to the vowel templates in assets/vowels.json, which are derived from it.
 
 
 

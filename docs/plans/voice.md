@@ -1,12 +1,13 @@
 # Voice and emotion engine: plan
 
-Date: 2026-12-28. Status: proposal, no product code written.
-Paths are as in `mope`. "Measured" means run for this plan on an M2 Pro Mac, unless it says Windows. The Windows
+Date: 2026-12-28. Status: proposal, no product code written. Written before the app was renamed; names are as
+they are now.
+Paths are as in this repository. "Measured" means run for this plan on an M2 Pro Mac, unless it says Windows. The Windows
 checks of 2026-12-28 are in [docs/windows-checklist.md](../windows-checklist.md) and are noted where they apply.
 
 ## Answer
 
-One Rust program, `app/mope-voice`, with no DLL and no network code.
+One Rust program, `app/atorie-voice`, with no DLL and no network code.
 
 | Point | Choice |
 |---|---|
@@ -254,7 +255,7 @@ Individual `rten` output values differ from ONNX Runtime's by up to 14 on non-em
 ### Exactly what was run
 In a scratch folder, one minimal crate per row:
 
-    nix develop /Users/shu/Code/mope --command cargo build --release --target x86_64-pc-windows-gnu
+    nix develop <repository> --command cargo build --release --target x86_64-pc-windows-gnu
 
 Shell: rustc 1.101.0. `cpal`, `ort` (rc.13 and rc.15), `tract-onnx` and `rten` each built. A final crate with `cpal`, `rten`,
 `rten-tensor`, `earshot`, `rubato`, `realfft`, `hound`, `rtrb` and `serde_json` together also built: one 9.6 MB exe. Its Mac build
@@ -397,7 +398,7 @@ the same as before emo2. Excitement can be anger; prosody cannot reliably tell t
 
 ### Evaluation and selection
 
-`tools/voice-eval.sh --grid --cache /private/tmp/mope-voice-cache --model FILE --assets DIR`
+`tools/voice-eval.sh --grid --cache /private/tmp/atorie-voice-cache --model FILE --assets DIR`
 compares settings on derived numbers without running inference again. CREMA-D speakers use a fixed
 hash split and ARCTIC tuning speakers are awb, bdl and clb. Settings were chosen on those tuning
 speakers only. MELD is reporting only. Report speakers were visible while earlier versions were
@@ -422,21 +423,21 @@ A step with too little signal is repeated. A bad result keeps the old profile.
 
 All messages are one JSON object per line or frame, under 256 bytes unless noted. Numbers have at most two decimals.
 
-### Starting mope-voice
-- `mope-voice --list` prints one `mics` line and exits. It opens no stream.
-- `mope-voice --mic default|<id> [--model <file>]` runs until stdin closes.
+### Starting atorie-voice
+- `atorie-voice --list` prints one `mics` line and exits. It opens no stream.
+- `atorie-voice --mic default|<id> [--model <file>]` runs until stdin closes.
 - `--wav <file> [--fast]` replaces the mic.
 
 Changing the mic restarts the program. Other settings go over stdin, so the baseline is not lost.
 
-### mope -> mope-voice (stdin)
+### atorie -> atorie-voice (stdin)
 | Message | When |
 |---|---|
 | `{"t":"tune","gate":-50,"mouth":1,"mood":1,"sense":1,"hold":4,"allow":["happy","hype","angry","sad","surprised","laugh"]}` | at start and on change |
 | `{"t":"profile","data":{...}}` | at start, if one is saved. Up to 4 KB |
 | `{"t":"calibrate","op":"start"}` or `"cancel"` | from the panel |
 
-### mope-voice -> mope (stdout)
+### atorie-voice -> atorie (stdout)
 | Message | Range | Rate |
 |---|---|---|
 | `{"t":"ready","emotion":"model"}` | `model` or `basic` | once per stream opened |
@@ -449,16 +450,16 @@ Changing the mic restarts the program. Other settings go over stdin, so the base
 | `{"t":"fault","code":"lost"}` | `none` `no_mic` `lost` `busy` `denied` `silent` `model_bad` | on change |
 | `{"t":"mics","list":[{"id":"...","name":"...","default":true}]}` | up to 32 items, 16 KB | `--list` only |
 
-`mope` drops any line that breaks these ranges, as `tracking.rs` does now, with a larger limit for `profile` and `mics` only.
+`atorie` drops any line that breaks these ranges, as `tracking.rs` does now, with a larger limit for `profile` and `mics` only.
 
-### mope -> overlay
+### atorie -> overlay
 - `mouth`, `mood` and `laugh`, unchanged.
 - `{"t":"hush"}` when voice stops for any reason: close the mouth, end the laugh, forget the voice mood. Do not reuse `release`, which lets go of held keys.
 - The overlay does the same reset **itself** when its socket closes, because no `hush` can arrive then. It also does it on a `state` with `voice` false, in case
   it missed the `hush`. Closing the socket still releases the keys, as today.
 - `{"t":"state","kb":false,"mouse":false,"voice":false}`: `voice` is new. Never saved.
 
-### mope -> panel
+### atorie -> panel
 `state`, `mood`, `laugh`, `meter`, `calib`, `fault`, `ready`, and:
 
     {"t":"mics","list":[...],"selected":"default"}
@@ -466,7 +467,7 @@ Changing the mic restarts the program. Other settings go over stdin, so the base
 
 Mic names can contain a person's name, so `mics` goes to panels only and is never logged. The profile data itself never goes to a page.
 
-### What mope resends
+### What atorie resends
 On every connect, and again when a page has fallen too far behind (`server.rs` uses the same snapshot for both). In this order:
 
 | | Overlay | Panel |
@@ -482,11 +483,11 @@ On every connect, and again when a page has fallen too far behind (`server.rs` u
 - `mood` and `laugh` are sent even when neutral or off, so a page that fell behind drops a stale one. Before the first real one, send
   `{"t":"mood","mood":"neutral","level":0,"arousal":0,"valence":0}` and `{"t":"laugh","on":false}`.
 - `mouth`, `meter` and `calib` are not resent. The next one arrives within a fraction of a second.
-- `mope` forgets the last `mood`, `laugh` and `ready` when voice stops. It keeps the last `fault`, so the panel can say why it stopped.
-- Connecting never starts `mope-voice`. The panel sends `{"t":"mics"}` when its voice section opens, and only that runs `mope-voice --list`.
+- `atorie` forgets the last `mood`, `laugh` and `ready` when voice stops. It keeps the last `fault`, so the panel can say why it stopped.
+- Connecting never starts `atorie-voice`. The panel sends `{"t":"mics"}` when its voice section opens, and only that runs `atorie-voice --list`.
 - Two existing tests count the snapshot frames (2 and 3) and must be updated.
 
-### Panel -> mope
+### Panel -> atorie
     {"t":"voice","on":true}
     {"t":"mics"}
     {"t":"mic","id":"default"}
@@ -548,7 +549,7 @@ opening and Mouth size 100%.
 - Only hype and laugh are big: at `level` 1 about 1.7 times the happy mouth, with teeth and tongue. For them the glasses sit
   up to about 8 px higher to keep skin above the mouth.
 - Teeth and tongue grow out from under the lips only when the opening has room for them.
-- **Mouth size** (`voiceMouth`). `mope-voice` sends `open` times this setting. The overlay reads the setting from `config`,
+- **Mouth size** (`voiceMouth`). `atorie-voice` sends `open` times this setting. The overlay reads the setting from `config`,
   divides it out again (up to 1) and scales the drawing: 0.45 of the added size at 30%, 0.61 at 50%, 1.3 at 200%.
 - **Fit.** The face between glasses and collar is short. The mouth slides up to stay above the collar and keeps 3 px of
   skin under the glasses (at 1100x760). While it is in use, head and glasses sit about 3 px higher, steadily, so he does not bob.
@@ -778,7 +779,7 @@ modes. Passing these regression checks does not satisfy the unmet emotion target
 
 A temporary 156 s WAV joins the report ordinal 2 neutral/emotion clips in the same stable order:
 40 s neutral, 8 s happy, 40 s neutral, 8 s angry, 40 s neutral, 8 s sad, then 12 s silence.
-The release `mope-voice --wav FILE --model FILE` receives the section 6/SPEC start-up tune line,
+The release `atorie-voice --wav FILE --model FILE` receives the section 6/SPEC start-up tune line,
 sensitivity 1 and hold 4, with every mood enabled. No profile is loaded. It runs in real time,
 using the real speech gate and measured model cost, without the test cache. The reference uses
 `Emotion::process` with the RMS proxy and fixed 200 ms cost.
@@ -901,23 +902,23 @@ clips. Model runs took at most 356 ms, 158 to 160 runs per speaker in three minu
 | any mood, 10 s of silence | any | any | fade is 0, mood is neutral | 0 |
 
 Also test: output contains only the allowed keys and types; no transcript, file path or mic name on stderr; stdin close ends the program within 500 ms;
-`mope.exe` and `mope-input.exe` import no audio API; `mope-voice.exe` imports none of the six input APIs.
+`atorie.exe` and `atorie-input.exe` import no audio API; `atorie-voice.exe` imports none of the six input APIs.
 
 **Only a person at the PC can check:** unplugging the mic, changing the default mic, OBS and Discord sharing it, exclusive mode, blocked mic access, CPU
 next to a game, lip-sync by eye in a recording, and whether anti-cheat objects.
 
 ## 9. Tasks
 
-The finished work lands in `/Users/shu/Code/mope` as branch `voice`.
-Import of the `mope` tree must land first. Then T1; T2 to T6 can run side by side; T7 and T8 last. Paths without a folder are in `app/mope-voice/`.
+The finished work lands in this repository as branch `voice`.
+The import of the app tree must land first. Then T1; T2 to T6 can run side by side; T7 and T8 last. Paths without a folder are in `app/atorie-voice/`.
 
 | # | Task | Owns | Needs | Proof |
 |---|---|---|---|---|
 | T1 | Contract. **Stubs** with fixed signatures: `audio`, `mouth`, `emotion`. **Finished code:** program start, engine, calibration, messages. Section 6 goes into the spec | `docs/SPEC.md`, `CLAUDE.md`, `app/Cargo.toml`, `app/Cargo.lock`, `Cargo.toml` with all dependencies, `src/main.rs`, `src/wire.rs`, `src/engine.rs`, `src/calib.rs`. Creates `src/audio/mod.rs`, `src/mouth/mod.rs`, `src/emotion/mod.rs`, then hands them to T2, T3 and T4 | import | Builds for Mac and Windows. A test for every message. Exits when stdin closes. Engine and calibration tests with fake modules, listed below |
-| T2 | Capture: mic list, stream, reconnect, resample, WAV input, faults | `app/mope-voice/src/audio/` | T1 | WAV in at 44.1 and 48 kHz gives the same tone at 16 kHz; fake-device tests for lost, busy and default change; Mac mic runs 10 minutes |
+| T2 | Capture: mic list, stream, reconnect, resample, WAV input, faults | `app/atorie-voice/src/audio/` | T1 | WAV in at 44.1 and 48 kHz gives the same tone at 16 kHz; fake-device tests for lost, busy and default change; Mac mic runs 10 minutes |
 | T3 | Mouth: gate, MFCC, templates, live `lo` and `hi`, fitting a vowel template from given frames | `src/mouth/`, `assets/silero_vad.onnx`, `assets/vowels.json`, `tests/mouth.rs`, `tests/clips/`, `tools/voice-templates.py` | T1 | Mouth rows of section 8, including the four input levels |
 | T4 | Emotion: prosody, SenseVoice features and tags, baseline, mood rules, `level` | `src/emotion/`, `tests/emotion.rs` | T1 | Emotion rows of section 8, including the `level` examples; missing and corrupt model both give `basic`; no text decoded |
-| T5 | Server: child runner shared with tracking, voice child, routing, config, upgrade | `app/mope/src/{child,voice,tracking,app,protocol,config,settings,main,export}.rs` | T1 | Existing tests pass; fake child tests as in `tracking.rs`; old `settings.json` keeps its token; voice off at launch; stopping voice does not release keys; export holds no mic id; snapshot matches the section 6 table |
+| T5 | Server: child runner shared with tracking, voice child, routing, config, upgrade | `app/atorie/src/{child,voice,tracking,app,protocol,config,settings,main,export}.rs` | T1 | Existing tests pass; fake child tests as in `tracking.rs`; old `settings.json` keeps its token; voice off at launch; stopping voice does not release keys; export holds no mic id; snapshot matches the section 6 table |
 | T6 | Character: mouth, brows, moods, talking motion, mood order | `overlay/index.html`, `overlay/options.js` | T1 | `tools/shots.mjs`: voice-off shots identical; sheet of 6 moods x 6 mouths x 9 outfits for owner approval; `hush`, a closed socket, and `state` with `voice` false each return to baseline |
 | T7 | Panel and mock: voice section, meter, calibration, fake voice | `overlay/panel.html`, `tools/mock-server.mjs` | T5, T6 | Works at 300 px; switch shows server state; every fault has a plain message; calibration shows example words; in `basic` the unavailable moods are disabled with the reason |
 | T8 | Evaluate, package, Windows check | `tools/voice-eval.*`, `README.md`, `licences/`, emotion file | all | Section 8 table filled in; person's checklist done on Windows |
@@ -944,11 +945,11 @@ Notes for whoever does them:
 - **T4 needs the feature recipe:** 80 mel bins, 25 / 10 ms, Hamming, no dither, samples at 16-bit scale, stack 7 frames every 6, then the mean and scale in
   the ONNX metadata; inputs `language` 0 and `text_norm` 15. Compare with a saved reference: a wrong recipe still gives plausible answers.
 - **T5:** `tracking.rs` runs one child and its `finish` resets the whole state. Voice needs its own child and its own state.
-- **T8, emotion file:** a separate zip with `sensevoice-small.int8.onnx`, its licence, attribution and checksum, unzipped beside the exe. Mope never downloads
+- **T8, emotion file:** a separate zip with `sensevoice-small.int8.onnx`, its licence, attribution and checksum, unzipped beside the exe. Atorie never downloads
   anything itself. Tested file, SHA-256: `c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51`.
 
 ## Known from the earlier OBS test on Windows
-Reported as passed by the project owner's side; not re-run for this plan. It used `mope` without voice.
+Reported as passed by the project owner's side; not re-run for this plan. It used the app without voice.
 - The overlay is transparent in OBS.
 - Scene and colour changes show live.
 - The Browser Source passes the socket's Origin check. The voice messages use the same socket, so they need no change there.
