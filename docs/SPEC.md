@@ -21,13 +21,16 @@
 - Messages only change state. Drawing happens once per animation frame.
 - In `?stream` mode the overlay draws at most 60 times a second, and 30 after 3 s without a message or a click.
   Motion follows real time at any frame rate: a slow page skips frames and never slows down.
+  In the 30 fps state a mood that is moving can be drawn one 16 ms step later than at 60.
 - A frame is left out only when the source runs well above the cap and the wait since the last draw stays under
   40 ms. A source at 30 fps or lower is never thinned. Animation steps on every frame, drawn or not.
 - Automatic quality, `?stream` only: when animation frames arrive more than 45 ms apart on average for 3 s, it
   steps down, and after a longer run under 36 ms it steps back up. Levels: 0 as designed, 1 shadow map 512,
   2 shadows redrawn at most 4 times a second, 3 shadows frozen until the next config, 4 and 5 picture resolution
   75% and 50%, 6 simple geometry (at most 100,000 triangles), no shadows, resolution 75%. Frames over 100 ms
-  apart, or a software renderer, go straight to 6. It leaves level 6 at most once, and never in software.
+  apart, or a software renderer, go straight to 6. Each fall to 6 doubles the good run needed to leave it:
+  30 s the first time, at most 5 minutes. 10 minutes of good frames at level 0 bring back 30 s. In software it
+  never leaves 6.
 - `?stats` in the address shows drawn frames a second, the level and the WebGL renderer name on the page.
   Nothing is stored or sent. `buddy.quality()` reports the level; `buddy.quality(n)` sets it for measuring.
 - The meshes built in `overlay/index.html` are what gets posed, coloured and measured, but not what gets drawn.

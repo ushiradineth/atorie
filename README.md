@@ -67,7 +67,9 @@ He also helps himself. In OBS he draws at most 60 times a second, and 30 when no
 keep arriving late, he lowers his own quality in steps: softer shadow detail first, then fewer shadow updates,
 then a lower picture resolution. When frames are very late, or your processor is drawing him, he goes straight
 to a simple look: rounder parts have flat sides you can see, and there are no shadows. He climbs back slowly
-when there is room again. Without a graphics card he stays simple until the source is reloaded. His movements
+when there is room again. Each time he has to go simple again he waits twice as long before trying, up to five
+minutes. Ten good minutes at the full look reset the wait. Without a graphics card he stays simple until the
+source is reloaded. While he is drawing at 30, a mood that is moving can show one 16 ms step later. His movements
 stay on time: on a slow PC he skips frames and never plays in slow motion. A source set below about 22 fps looks
 the same to him as a slow PC, so it lowers his quality.
 

@@ -817,10 +817,11 @@ function due(t){
   return true;
 }
 // ---- automatic quality (stream mode): when frames keep arriving late, draw less; come back slowly.
-// Level 6 is the simple geometry. It comes back from there at most once, and never without a graphics card.
+// Level 6 is the simple geometry. Every fall to it doubles the wait before leaving it, and without a
+// graphics card he never leaves it.
 const RENDERER=(()=>{const gl=ren.getContext(),info=gl.getExtension('WEBGL_debug_renderer_info');return String(gl.getParameter(info?info.UNMASKED_RENDERER_WEBGL:gl.RENDERER))})();
 const SOFTWARE=/swiftshader|llvmpipe|software|basic render/i.test(RENDERER),LITE=6;
-const quality={level:0,every:1/60,gaps:new Float64Array(15).fill(1/60),sorted:new Float64Array(15),at:0,last:-1,time:0,frames:0,slow:0,fast:0,need:15,raised:-999,tried:false,held:false,pixels:Math.min(devicePixelRatio,2)};
+const quality={level:0,every:1/60,gaps:new Float64Array(15).fill(1/60),sorted:new Float64Array(15),at:0,last:-1,time:0,frames:0,slow:0,fast:0,need:15,lite:15,raised:-999,pixels:Math.min(devicePixelRatio,2)};
 function setQuality(level){
   const size=level>=1?512:1024;
   if(sun.shadow.mapSize.x!==size){sun.shadow.mapSize.set(size,size);if(sun.shadow.map){sun.shadow.map.dispose();sun.shadow.map=null}}
@@ -845,12 +846,13 @@ function meter(t){
       if(t-quality.raised<30)quality.need=Math.min(240,quality.need*2);
       // in software, and under 10 frames a second, the smaller steps would not be enough
       const to=SOFTWARE||mean>.1?LITE:quality.level+1;
-      if(to===LITE&&(SOFTWARE||quality.tried))quality.held=true;
+      if(to===LITE)quality.lite=Math.min(300,quality.lite*2);
       setQuality(to)}
   }else if(mean<.036){quality.slow=0;
-    const wait=quality.level===LITE?Math.max(60,quality.need):quality.need;
-    if(quality.level&&!(quality.level===LITE&&quality.held)&&++quality.fast>=wait){
-      quality.fast=0;quality.raised=t;quality.tried=quality.tried||quality.level===LITE;setQuality(quality.level-1)}
+    // ten good minutes at the full look: the stalls before them are forgotten
+    if(!quality.level){if(++quality.fast>=600)quality.need=quality.lite=15}
+    else if(!(SOFTWARE&&quality.level===LITE)&&++quality.fast>=(quality.level===LITE?quality.lite:quality.need)){
+      quality.fast=0;quality.raised=t;setQuality(quality.level-1)}
   }else quality.slow=quality.fast=0;
 }
 // with a level, sets it (for measuring); the automatic steps go on from there

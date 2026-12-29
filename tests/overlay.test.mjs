@@ -95,16 +95,78 @@ test('stream mode draws at most 60 frames a second, and less when frames arrive 
       assert.deepEqual(flood, [0, 1], 'messages only change state; the next frame draws once');
 
       // Frames a little late go down one step at a time; very late ones go straight to the simplest level.
-      // A computer without a graphics card goes there either way, and stays.
+      // A computer without a graphics card goes there either way.
       const software = await evalJs('buddy.quality().software');
       const level = (ms, seconds) => evalJs(`__frames(${ms},${seconds});buddy.quality().level`);
       assert.equal(await level(60, 4), software ? 6 : 1, 'a few seconds of late frames step down once');
       assert.equal(await level(150, 8), 6, 'very late frames reach the simplest level');
-      assert.equal(await level(1000 / 30, 40), 6, 'a short good spell does not bring it back');
-      assert.equal(await level(1000 / 30, 140), software ? 6 : 0, 'a long one does, where there is a graphics card');
-      // once it has come back and failed again, it stays
-      await level(150, 12);
-      assert.equal(await level(1000 / 30, 250), 6, 'it never goes back and forth');
     },
   });
 });
+
+// The way back up, with a graphics card: each row loads the page afresh and only the stepped clock moves it.
+// Nothing is drawn (the meter times animation frames), and the page is told it has a graphics card or none.
+const recovery = async (t, renderer, js) => {
+  const temp = await mkdtemp(path.join(os.tmpdir(), 'mope-recovery-test-'));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  const spec = { name: 'recovery', query: '?stream', capture: false, advance: 100 };
+  await runShots(temp, [spec], {
+    initScript: `${PACING}
+      { const get = WebGLRenderingContext.prototype.getParameter, get2 = WebGL2RenderingContext.prototype.getParameter;
+        const named = real => function (name) { return name === 0x9246 || name === 0x1F01 ? '${renderer}' : real.call(this, name); };
+        WebGLRenderingContext.prototype.getParameter = named(get); WebGL2RenderingContext.prototype.getParameter = named(get2); }`,
+    finish: async ({ evalJs }) => {
+      await evalJs(`buddy.render=()=>{};
+        window.__level=()=>buddy.quality().level;
+        window.__good=seconds=>{__frames(1000/60,seconds);return __level()};
+        window.__stall=()=>{__frames(150,4);return __level()};
+        // good frames until he leaves the simplest level: how many seconds that took
+        window.__leaves=()=>{let s=0;while(__level()===6&&s<900){__frames(1000/60,1);s++}return s}`);
+      await js(evalJs);
+    },
+  });
+};
+const CARD = 'a graphics card';
+const near = (seconds, wait) => assert.ok(Math.abs(seconds - wait) <= 3, `left the simplest level after ${seconds} s, not ${wait} s`);
+
+test('quality: one stall, then he is back to the full look', t => recovery(t, CARD, async evalJs => {
+  assert.equal(await evalJs('__stall()'), 6);
+  assert.equal(await evalJs('__good(150)'), 0);
+}));
+
+test('quality: a second stall ten minutes later is also recovered from, within three minutes', t => recovery(t, CARD, async evalJs => {
+  await evalJs('__stall()');
+  assert.equal(await evalJs('__good(600)'), 0);
+  assert.equal(await evalJs('__stall()'), 6);
+  assert.equal(await evalJs('__good(180)'), 0);
+}));
+
+test('quality: stalls that keep coming do not make him flip-flop', t => recovery(t, CARD, async evalJs => {
+  // every 30 s: he goes simple once and stays
+  await evalJs('__stall()');
+  assert.deepEqual(await evalJs('Array.from({length:8},()=>[__good(26),__stall()]).flat()'), Array(16).fill(6));
+  // each time he does come back and falls again, the wait to leave doubles, up to five minutes
+  near(await evalJs('__leaves()'), 30);
+  for (const wait of [60, 120, 240, 300, 300]) {
+    assert.equal(await evalJs('__stall()'), 6);
+    near(await evalJs('__leaves()'), wait);
+  }
+}));
+
+test('quality: ten good minutes at the full look bring the first wait back', t => recovery(t, CARD, async evalJs => {
+  for (const wait of [30, 60, 120]) {
+    await evalJs('__stall()');
+    near(await evalJs('__leaves()'), wait);
+  }
+  // falling straight back also lengthened the smaller steps: 60 s each by now
+  assert.equal(await evalJs('__good(320)'), 0);
+  assert.equal(await evalJs('__good(620)'), 0);
+  await evalJs('__stall()');
+  near(await evalJs('__leaves()'), 30);
+  assert.equal(await evalJs('__good(80)'), 0, 'the smaller steps are back to 15 s each');
+}));
+
+test('quality: without a graphics card he stays simple', t => recovery(t, 'SwiftShader', async evalJs => {
+  assert.equal(await evalJs('__stall()'), 6);
+  assert.equal(await evalJs('__good(1500)'), 6);
+}));
