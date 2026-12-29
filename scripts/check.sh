@@ -3,7 +3,7 @@ set -u
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 app_dir="$repo_root/app"
-tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/mole-check.XXXXXX")"
+tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/atorie-check.XXXXXX")"
 children=""
 
 cleanup() {
@@ -84,9 +84,9 @@ check_windows() {
 
 check_node() {
   cd "$repo_root" || return
-  node --check tools/mock-server.mjs || return
-  node --check tools/shots.mjs || return
-  node --check tests/overlay.test.mjs || return
+  for file in tools/*.mjs tests/*.mjs; do
+    node --check "$file" || return
+  done
   node --test tests/*.test.mjs
 }
 
