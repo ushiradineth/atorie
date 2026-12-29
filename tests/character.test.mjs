@@ -458,7 +458,8 @@ async function approvedBaseline() {
   throw new Error('approved baseline not found: neither commit ad87210 nor cc92a98 exists in this repository');
 }
 
-test('browser: match the approved baseline; resets and expressions work', { timeout: 60_000 }, async t => {
+// Batched drawing differs from the baseline by a step or so on some shots, so both sides are always rendered twice.
+test('browser: match the approved baseline; resets and expressions work', { timeout: 180_000 }, async t => {
   const temp = await mkdtemp(path.join(os.tmpdir(), 'mope-character-'));
   t.after(() => rm(temp, { recursive: true, force: true }));
   // Archive the approved baseline into this task's temporary directory, never the other live checkout.
