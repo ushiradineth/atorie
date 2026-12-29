@@ -102,8 +102,13 @@ fn wav_formats_rates_and_channels_resample_to_mono_16khz() {
 
 #[test]
 fn real_time_wav_releases_blocks_when_due_not_in_bursts() {
-    // Without pacing, a 0.4 s clip would finish in a few ms. In bursts, several blocks would
-    // arrive within a few ms of each other.
+    // Block i is due at i block lengths. A busy test thread can be descheduled, so arrivals may
+    // be late, but none may be clearly early. Without pacing, a 0.4 s clip finishes in a few ms
+    // and fails the early check. Bursts fail the gap check: most gaps must sit near one block.
+    let block = Duration::from_secs_f64(audio::BLOCK_SIZE as f64 / audio::SAMPLE_RATE as f64);
+    let early_allowance = Duration::from_millis(4);
+    let max_late = Duration::from_millis(200);
+    let near_block = Duration::from_millis(6)..=Duration::from_millis(40);
     for rate in [16_000u32, 48_000] {
         let frames = rate as usize * 2 / 5;
         let path = wav_frames(16, false, rate, 1, frames);
@@ -132,10 +137,23 @@ fn real_time_wav_releases_blocks_when_due_not_in_bursts() {
             last >= Duration::from_millis(350),
             "{rate}Hz 0.4 s clip: blocks ended at {last:?}, not paced"
         );
-        let min_gap = body.windows(2).map(|pair| pair[1] - pair[0]).min().unwrap();
+        for (index, arrival) in body.iter().enumerate() {
+            let due = block * index as u32;
+            assert!(
+                *arrival + early_allowance >= due,
+                "{rate}Hz: block {index} arrived at {arrival:?}, before its due time {due:?}"
+            );
+            assert!(
+                *arrival <= due + max_late,
+                "{rate}Hz: block {index} arrived at {arrival:?}, more than {max_late:?} after {due:?}"
+            );
+        }
+        let gaps: Vec<Duration> = body.windows(2).map(|pair| pair[1] - pair[0]).collect();
+        let near = gaps.iter().filter(|gap| near_block.contains(gap)).count();
         assert!(
-            min_gap >= Duration::from_millis(4),
-            "{rate}Hz: blocks arrived {min_gap:?} apart, in a burst"
+            near * 4 >= gaps.len() * 3,
+            "{rate}Hz: only {near} of {} gaps are near one block; blocks arrived in bursts",
+            gaps.len()
         );
     }
 }

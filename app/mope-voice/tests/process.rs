@@ -31,8 +31,9 @@ fn stdin_close_exits_within_500ms_even_for_unavailable_sources() {
             text
         });
         // Wait until the child is running: macOS cold dyld/code-signing startup is
-        // outside the child's control and can itself exceed the shutdown deadline.
-        if rx.recv_timeout(Duration::from_secs(3)).is_err() {
+        // outside the child's control and can itself exceed the shutdown deadline. The
+        // 500 ms shutdown deadline below is not relaxed.
+        if rx.recv_timeout(Duration::from_secs(20)).is_err() {
             child.kill().unwrap();
             panic!("child startup timeout");
         }
