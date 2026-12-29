@@ -1,4 +1,4 @@
-//! T4 owns this directory. All methods, including model load and baseline fitting,
+//! All methods, including model load and baseline fitting,
 //! execute on the emotion worker, never on the mouth thread. Decode no model text.
 use crate::{
     audio::Block,

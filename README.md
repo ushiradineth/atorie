@@ -1,301 +1,321 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/icon-white.svg">
+    <img src="docs/brand/icon-black.svg" alt="Atorie logo: 手, the character for hand, in a ring with cat ears" width="128" height="128">
+  </picture>
+</p>
+
 # Atorie
 
-Atorie (アトリエ, workshop) puts Shu, a cartoon character, on your live stream. Shu sits in your OBS scene as a
-see-through overlay, and you change him from a panel inside OBS. He can:
+Atorie is a small program that puts Shu, a sleepy character at a desk, in your stream. He copies your hands,
+voice and mood. It is made for Windows and OBS.
 
-- copy your keyboard and mouse while you play, if you turn tracking on,
-- open and close his mouth when you talk, if you turn voice on,
-- change his mood from your voice, if you add the optional emotion file.
+Atorie is アトリエ, Japanese for workshop. The character is Shu.
 
-Atorie is for Windows and OBS. The games it was built around are Minecraft, Valorant and League of Legends,
-but read "Games and anti-cheat" below before you use it in a Riot game.
+Formerly Mope: the first start copies your settings from `%APPDATA%\mope` and leaves that folder as it was,
+so the old version still works. This copy has not been tried on Windows yet.
 
-Formerly Mope: the first start copies your settings from `%APPDATA%\mope` and leaves that folder as it was, so the old version still works.
+![Shu at his desk in the Workshop scene, typing, with a cat, a lantern and a mug](docs/reference/workshop.png)
 
-The voice design is described in [docs/plans/voice.md](docs/plans/voice.md).
+The picture shows his page opened in a web browser. In OBS the buttons are hidden.
 
-## For streamers
+This repository holds source code only. There is no download: you build the programs yourself.
 
-### What you get
+## What he does
 
-`atorie-windows.zip` holds three programs and a short guide:
+- **Copies your hands.** With tracking on, his paws press keys and move the mouse as you do.
+- **Talks when you talk.** With voice on, his mouth follows your voice.
+- **Follows your mood, roughly.** With the optional emotion model, your voice can make him happy, excited,
+  angry, sad or surprised, and he laughs. Read [Limits](#limits) first.
+- **Keeps you company.** With tracking off, he breathes, blinks and looks around, and can fall asleep.
+- **Dresses up.** A panel inside OBS changes his outfit, colours, scene, props and mood, and saves presets.
+- **Runs without the program, too.** The panel can export him as one HTML file that OBS plays by itself. The
+  file has no voice and no keyboard or mouse.
 
-| File | What it does |
+He is see-through, so your game shows behind him.
+
+## Privacy
+
+- **Audio** is never stored, logged or sent anywhere. Speech is never turned into text. Only numbers leave
+  the voice program, such as how open the mouth is, the mood and the sound level. The one exception is your
+  microphones' names and IDs, which go to the panel so that you can pick one.
+- **Which key you press** never leaves the input program. It sends only one of 11 keyboard areas. Areas still
+  hint at what you type, so turn tracking off before you type a password.
+- **This PC only.** The server listens on 127.0.0.1. A page needs your secret token and the right origin to
+  connect to it.
+- **Off at every launch.** Tracking and voice both start off. Off means that program is not running.
+- **Listen only.** The input program sends no keys to other programs, installs no driver and reads no game
+  memory.
+- **Settings** stay in `%APPDATA%\atorie`: the token, presets, microphone choice and calibration numbers.
+- **One outside request.** The page that OBS shows loads a font from Google Fonts. The exported file does not.
+
+## Build and run on Windows
+
+You end up with three programs that must stay in the same folder:
+
+| Program | What it does |
 |---|---|
 | `atorie.exe` | The server. Shows the character, the panel and the export. Keep it running while you stream. |
 | `atorie-input.exe` | Keyboard and mouse tracking. Runs only while a tracking switch is on. |
 | `atorie-voice.exe` | Microphone and mouth. Runs only while Voice is on. |
-| `README.txt` | The short OBS guide. Read it first. |
-| `licences/` | Licences and attributions for everything inside. |
 
-### Quick start in OBS
+### Build on a Mac, run on Windows
 
-1. Unzip the folder anywhere, for example Documents. Double-click `atorie.exe`.
-2. A black window opens and prints two lines. Keep it open. Closing it stops Atorie.
-3. **Overlay.** In OBS, add a Browser source. Paste the address from the `Overlay (OBS Browser Source):` line.
-   Set the width to 1920 and the height to 1080. Leave the custom CSS empty.
-4. **Panel.** In OBS, go to View > Docks > Custom Browser Docks, name it Atorie, and paste the address from the
-   `Panel (OBS Custom Browser Dock):` line. The panel works at a narrow width.
-5. Use the panel to change his outfit, mood, scene, colours and props.
+This is the way that has been tested. You need [Nix](https://nixos.org/download/) with flakes turned on.
 
-Two panel buttons help here. **Copy OBS URL** copies the overlay address, so you can paste it into OBS
-yourself. **Export file** saves one HTML file. Add it in OBS as a Browser source and tick **Local file**. The
-export runs with Atorie closed. It has no voice and no keyboard or mouse.
+```sh
+git clone https://github.com/ushiradineth/atorie.git
+cd atorie
+nix develop -c ./scripts/package.sh
+```
 
-If Atorie says port 4747 is in use, another program has it. Close that program, or start Atorie from a command
-prompt with `atorie.exe --port 4748` and use the addresses it prints.
+This writes `dist/atorie-windows.zip`. Copy it to the Windows PC, unzip it and double-click `atorie.exe`.
 
-### Keyboard and mouse tracking
+### Build on the Windows PC
 
-Tracking is off every time Atorie starts. Turn on **Keyboard** or **Mouse** in the panel's Tracking section to
-start `atorie-input.exe`. Turning both off stops it. The stop shortcut is **Ctrl+Alt+F9**. If another program
-already uses that shortcut, the panel says so.
+**Not tried.** Install [Git](https://git-scm.com/) and [Rust](https://rustup.rs/), with the Visual Studio
+C++ build tools that the Rust installer asks for. Then, in PowerShell:
 
-Only which key group is pressed leaves the tracking program, as one of a fixed set of block numbers. Atorie
-never records or sends the keys themselves.
+```powershell
+git clone https://github.com/ushiradineth/atorie.git
+cd atorie\app
+cargo build --release --locked
+.\target\release\atorie.exe
+```
 
-### If he lags in OBS
+The three programs are in `atorie\app\target\release`.
 
-Do these in order:
+### What you should see
 
-1. In OBS, go to Settings > Advanced and tick **Enable Browser Source Hardware Acceleration**. Restart OBS.
-   Without it your processor draws him, which is many times slower.
-2. In the Browser source's properties, make the width and height no bigger than you need. Leave the source at
-   60 fps, or set it to 30 fps. Do not go below 30.
-3. Cap your game's frame rate, for example at your monitor's refresh rate. A game with no cap can take the
-   whole graphics card and leave nothing for OBS.
+A black window opens and prints two lines. Keep it open: closing it stops Atorie.
 
-He also helps himself. In OBS he draws at most 60 times a second, and 30 when nothing is happening. If frames
-keep arriving late, he lowers his own quality in steps: softer shadow detail first, then fewer shadow updates,
-then a lower picture resolution. When frames are very late, or your processor is drawing him, he goes straight
-to a simple look: rounder parts have flat sides you can see, and there are no shadows. He climbs back slowly
-when there is room again. Each time he has to go simple again he waits twice as long before trying, up to five
-minutes. Ten good minutes at the full look reset the wait. Without a graphics card he stays simple until the
-source is reloaded. While he is drawing at 30, a mood that is moving can show one 16 ms step later. His movements
-stay on time: on a slow PC he skips frames and never plays in slow motion. A source set below about 22 fps looks
-the same to him as a slow PC, so it lowers his quality.
+```text
+Overlay (OBS Browser Source): http://127.0.0.1:4747/?stream&token=...
+Panel (OBS Custom Browser Dock): http://127.0.0.1:4747/panel?token=...
+```
 
-To see what your setup manages, add `&stats` to the end of the address in the Browser source. The top left
-corner then shows frames a second, the quality level (0 is the full look, 6 is the simple one) and the graphics
-renderer. A renderer named SwiftShader or Basic Render means your processor is drawing him. Nothing is stored or
-sent. Remove `&stats` before you go live.
+The addresses hold your secret token. Do not show this window on stream.
 
-These fixes are measured on a Mac. They are not yet tested on Windows with OBS beside a game.
+The programs are not code-signed, so Windows may warn about an unknown publisher.
 
-### Voice setup and calibration
+## Add him to OBS
 
-1. In the panel, open **Voice**, turn it on, and choose your microphone with **Microphone**. Use
-   **Refresh microphones** if yours is missing.
-2. Speak. The **Level** meter should move. If the mouth stays shut, raise the level of your microphone in
-   Windows, or lower **Noise gate**. Quieter than the gate, the mouth stays shut.
-3. Use headphones if you can. Speakers can open his mouth too, because the program cannot tell your voice
-   from the game.
-4. **Calibration** is optional and takes about 25 seconds. Stay silent for 3 seconds. Talk normally for 10
-   seconds. Then hold each vowel sound for its whole 2 seconds. The panel names the word: hold the vowel in
-   *father*, *see*, *food*, *bed* and *go*. A quick word fails the step, and that step repeats. Press **Start**
-   to begin, **Cancel** to stop, and **Reset calibration** to go back to the standard setting.
-5. Windows must allow desktop apps to use the microphone (Settings > Privacy & security > Microphone).
+1. **Overlay.** In OBS, add a **Browser** source. Paste the address from the `Overlay` line. Set the width to
+   1920 and the height to 1080. Leave **Custom CSS** empty.
+2. **Panel.** Go to **View > Docks > Custom Browser Docks**. Name it Atorie and paste the address from the
+   `Panel` line.
+3. Use the panel to change his look. Changes show at once.
 
-Voice is off every time Atorie starts. Turning it off stops `atorie-voice.exe`, so nothing is listening.
+The overlay has been tested in OBS 33.0.3. The panel has not been tested as an OBS dock yet. You can also
+open the panel address in a web browser.
 
-### Mood from voice (optional emotion file)
+### Turn on tracking
 
-Mouth movement works without anything else. Mood from voice needs one more file, the emotion model.
-Atorie does not download it for you.
+In the panel's **Tracking** section, turn on **Keyboard**, **Mouse** or both. Turning both off stops the input
+program. **Ctrl+Alt+F9** turns tracking off from anywhere. If another program already uses that shortcut, the
+panel says so.
 
-1. Download `model.int8.onnx` (about 239 MB) from
-   https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/model.int8.onnx
-2. Check it. Its SHA-256 must be `c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51`.
-   In PowerShell: `Get-FileHash .\model.int8.onnx -Algorithm SHA256`
-3. Rename it to `sensevoice-small.int8.onnx` and put it next to `atorie-voice.exe`. In the zip, that is the
-   same folder as `atorie.exe`. Then turn Voice off and on in the panel.
+### Turn on voice
 
-Without the file, voice still moves his mouth. His mood changes only between calm and excited. Memory and CPU
-depend on the file. On Windows 11, with the file, the voice program peaks at about 509 MB of memory and uses
-about 19% of one CPU core while voice is on. Without it, it peaks at 16 to 21 MB and uses 2 to 5% of one core.
-These were measured on a recorded speech file played in real time, so your PC may differ.
-
-### Tuning
-
-All of these are in the panel and apply at once:
+1. In the panel, turn on **Voice** and choose your microphone with **Microphone**.
+2. Speak. The **Level** meter should move and his mouth should open.
+3. Use headphones if you can. The program cannot tell your voice from game sound on speakers.
+4. **Calibration** is optional and takes about 25 seconds. Press **Start**, stay silent for 3 seconds, talk
+   normally for 10 seconds, then hold the vowel in *father*, *see*, *food*, *bed* and *go* for 2 seconds each.
+   **Reset calibration** goes back to the standard setting.
 
 | Setting | What it does |
 |---|---|
 | Mouth size | How far the mouth opens for loud speech. |
 | Noise gate | Quieter than this, the mouth stays shut. |
 | Voice sets mood | Off keeps his mood under your manual control. |
-| Sensitivity | How easily voice changes his mood. Higher means more changes. |
+| Sensitivity | How easily your voice changes his mood. Higher means more changes. |
 | Hold | How long a mood stays before another can replace it, from 1 to 20 seconds. |
-| Moods from voice | Turn happy, hype, angry, sad, surprised and laughter on or off one by one. |
+| Moods from voice | Turns each mood, and laughter, on or off. |
 
-### How accurate the mood is
+## Optional emotion model
 
-<!-- accuracy: begin. Numbers from docs/plans/voice.md section 5, "What these rules score", on held-back speakers. The owner updates this paragraph. -->
-**Read this before you rely on mood.** The mood rules were tuned to be calm. They mostly stay neutral, and they react only to clear, strong emotion. The numbers below are on held-back speakers. They are optimistic, because those speakers were visible while the rules were tuned.
+The mouth works without it. Without it, your voice only moves his mood between calm and excited.
 
-- **Acted speech** (CREMA-D, actors): the rules named an emotion in 22% of clips, and it was right 90% of the time when they did. Neutral stayed neutral 98% of the time. Balanced accuracy .45 (chance .25).
-- **TV dialogue** (MELD), closer to ordinary talk: they named an emotion in 29% of clips, and it was right 46% of the time. Neutral stayed neutral 81% of the time. Balanced accuracy .34 (chance .20).
-- **Laughter:** caught 22 of 30 laughing clips, with no false laughs on speech clips.
-- **Calm reading:** at most 2 mood changes a minute.
-- **Language:** English only.
+The model is SenseVoiceSmall by FunAudioLLM, converted to ONNX by csukuangfj of the sherpa-onnx project. It
+is **not included**. It has its own
+[licence](https://github.com/QwenAudio/SenseVoice/blob/main/MODEL_LICENSE.md), and the converted file states
+no licence of its own, so this project does not pass it on. Atorie never downloads anything itself.
 
-So treat mood from voice as a hint for obvious, strong emotion, not as a reading of anyone's feelings. The mouth is a separate matter: it follows loudness and vowel shape, and these numbers do not measure it.
-<!-- accuracy: end -->
+1. Download
+   [`model.int8.onnx`](https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/model.int8.onnx)
+   (about 239 MB).
+2. Check it in PowerShell (this command has not been run on Windows):
 
-### Privacy
+   ```powershell
+   Get-FileHash .\model.int8.onnx -Algorithm SHA256
+   ```
 
-- Atorie does not record, store, log or send audio, speech, transcripts or key presses.
-- Only numbers leave the voice program: how open the mouth is, the mood and how strong it is, and the level.
-- Mic names are shown only in the panel. They are never sent to the overlay or to exports.
-- Settings are kept in `%APPDATA%\atorie`: your token, presets, mic choice and the calibration numbers.
-  Calibration stores numbers only.
-- The server listens on this PC only (127.0.0.1), and it checks a token and the page's origin on every
-  connection.
-- The overlay page loads one font from Google Fonts when OBS shows it. The exported file does not.
+   The result must be `c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51`.
+3. Rename it to `sensevoice-small.int8.onnx` and put it next to `atorie-voice.exe`.
+4. Turn Voice off and on. The panel should say **On. Using the emotion model.**
 
-### Games and anti-cheat
+It costs memory and CPU. On Windows 11, playing a recorded speech file, the voice program peaked at about
+509 MB of memory and used about 19% of one CPU core. Without the model it peaked at 16 to 21 MB and used 2 to
+5% of one core.
 
-Riot Games (Valorant, League of Legends) run the Vanguard anti-cheat. Riot publishes no list of approved
-programs, and no statement approving a keyboard and mouse listener like Atorie's was found. So no mode of Atorie
-is guaranteed in those games. For Valorant and League, use the **exported file** with Atorie closed. Never write
-or say that Atorie is "Vanguard safe". Test tracking with Minecraft first. Any Riot game is the streamer's own
-decision, after asking Riot support.
+## Limits
 
-Games that run as administrator may not send their input to Atorie. Atorie does not ask for administrator rights,
-so in that case tracking simply sees nothing from that game.
+- **He often gets your mood wrong or misses it.** On test recordings by other people, he shows the right mood
+  within 4 seconds for about 44% of happy or excited clips, 60% of angry clips and 29% of sad clips. The clips
+  are acted, from four speakers. These figures use the emotion model.
+- **Ordinary talk is worse.** On TV dialogue, when he named an emotion, it was the right one 43% of the time.
+  On calm reading he still changed mood 2 to 4 times a minute. Turn off **Voice sets mood** if that bothers
+  you.
+- **Live speech is not tested** through a real microphone, for the mouth or the mood.
+- **English only.** Other languages are not tested.
+- **Anti-cheat is not tested.** Riot Games (Valorant, League of Legends) use the Vanguard anti-cheat, and no
+  statement from Riot allows a keyboard and mouse listener like this one. Ask Riot support before you use
+  Atorie with their games. For those games the safer choice is the exported file, with Atorie closed. Atorie
+  does not claim to be "Vanguard safe".
+- **Games run as administrator** may not pass their input to Atorie, which does not ask for administrator
+  rights. This is not tested.
+- **Lip sync** is estimated from Mac tests: the mouth moves about 40 ms after the sound, sometimes 80 ms. OBS
+  may add its own delay. There is no delay setting.
 
-### Limits
+The figures come from [mood calibration](docs/plans/mood-calibration.md) and the
+[voice plan](docs/plans/voice.md).
 
-- Mouth: it follows loudness and vowel shape. Typing and mouse clicks mostly leave it shut. Game sound from
-  speakers can open it, so headphones are the real fix.
-- Mood: see the accuracy paragraph above.
-- Timing: estimated from the Mac tests, the mouth moves about 40 ms after the sound at the median, and about
-  80 ms at the 90th percentile. OBS may add its own delay, so the mouth can lead or trail the voice in the
-  stream. A delay setting may come later.
-- The voice checks for Windows are listed in [docs/windows-checklist.md](docs/windows-checklist.md).
+## Troubleshooting
+
+| Problem | What to do |
+|---|---|
+| `port 4747 is already in use` | Close the other program, or run `atorie.exe --port 4748` (not tried on Windows) and use the new addresses in OBS. |
+| The overlay or panel is blank | Check that the black window from `atorie.exe` is still open. |
+| The mouth stays shut | Check that the **Level** meter moves. Check that the microphone is not muted on the device, raise its level in Windows, or lower **Noise gate**. |
+| Windows blocks the microphone | Turn on **Settings > Privacy & security > Microphone** access for desktop apps. |
+| The panel says **On. Using basic mode.** | The emotion model is missing or misnamed. See [Optional emotion model](#optional-emotion-model). |
+| Tracking sees nothing in one game | The game may run as administrator. See [Limits](#limits). |
+| He lags in OBS | See below. |
+
+If he lags, do these in order:
+
+1. In OBS, go to **Settings > Advanced** and tick **Enable Browser Source Hardware Acceleration**. Restart
+   OBS. Without it your processor draws him, which is many times slower.
+2. In the Browser source's properties, make the width and height no bigger than you need. Set it to 30 fps if
+   60 is too much. Do not go below 30.
+3. Cap your game's frame rate, for example at your monitor's refresh rate.
+
+He also lowers his own picture quality when frames arrive late. To see what your setup manages, add `&stats`
+to the end of the overlay address. The top left corner then shows frames a second, the quality level (0 is the
+full look, 6 the simplest) and the graphics renderer. Remove it before you go live.
+
+These steps come from Mac measurements. They are not yet tested on Windows with OBS beside a game.
 
 ## Status
 
-Tested on Windows 11 with OBS 33.0.3, on 2026-12-28. The full list, with each result, is in
-[docs/windows-checklist.md](docs/windows-checklist.md).
+Tested on Windows 11 with OBS 33.0.3, on 2026-12-28. The full list, with each result, is in the
+[Windows checklist](docs/windows-checklist.md).
 
-The app has been renamed since then, and these results were measured before that. The renamed programs, and the
-copy of your old settings on the first start, are **untested on Windows**. That is the first step in the
-checklist.
+The app has been renamed since then, and these results were measured before that. The renamed programs, and
+the copy of your old settings on the first start, are **untested on Windows**.
 
 **Passed:**
 
-- In OBS, the overlay is see-through, and a source behind it shows through. Scene and colour changes from the panel
-  show at once, and the Browser source connects.
-- The exported file shows as a Local File source with Atorie closed, and it has no outside links or Google Fonts.
+- In OBS, the overlay is see-through, and a source behind it shows through. Scene and colour changes from the
+  panel show at once, and the Browser source connects.
+- The exported file shows as a Local File source with Atorie closed, and it has no outside links or Google
+  Fonts.
 - Tracking: the keyboard-only and mouse-only switches each ignore the other input. Turning both off stops the
-  input program. Ctrl+Alt+F9 stops tracking, and killing `atorie.exe` leaves no input program running. When another
-  program holds Ctrl+Alt+F9, the panel reports it.
-- The input program follows real keys and mouse movement: letters reach the block ids, and the mouse moves show.
+  input program. Ctrl+Alt+F9 stops tracking, and killing `atorie.exe` leaves no input program running. When
+  another program holds Ctrl+Alt+F9, the panel reports it.
+- The input program follows real keys and mouse movement: letters reach the keyboard areas, and the mouse
+  moves show.
 - The zip's files match the build, and the three programs have the expected SHA-256.
 - The voice program lists microphones and exits. A recorded speech file opens the mouth in every phrase and
-  closes it in every pause. With the emotion file, the model loads with no fault.
-- The voice program exits 4 to 20 ms after its input closes. Voice off stops it in about 43 ms, and no copy is left
-  running.
-- Memory and CPU are in [Mood from voice](#mood-from-voice-optional-emotion-file).
+  closes it in every pause. With the emotion model, the model loads with no fault.
+- The voice program exits 4 to 20 ms after its input closes. Voice off stops it in about 43 ms, and no copy is
+  left running.
+- Memory and CPU are in [Optional emotion model](#optional-emotion-model).
 
-**Partly:** the real microphone was found and opened, but voice reported `silent`. Windows' own meter also read
-zero while other programs had the microphone open. The microphone was most likely muted on the device. So live
-speech through a real microphone is still untested.
+**Partly:** the real microphone was found and opened, but voice reported `silent`. Windows' own meter also
+read zero while other programs had the microphone open. The microphone was most likely muted on the device.
+So live speech through a real microphone is still untested.
 
 **Still open:**
 
-- Live speech through the real microphone. This comes first.
+- Live speech through a real microphone. This comes first.
 - The panel as an OBS dock, the **Copy OBS URL** button inside OBS, and an OBS restart.
-- Mood: the emotion file in the panel, and a test with a clearly happy or angry voice.
+- Mood: the emotion model checked from the panel, and a test with a clearly happy or angry voice.
 - Killing `atorie.exe` with voice on, and the order of what the panel receives on connect.
 - Unplugging the microphone, changing the default microphone, OBS and Discord sharing it, exclusive mode, and
   blocked microphone access.
 - CPU next to a game, lip sync by eye, and anti-cheat.
-- Keyboard and mouse tracking in Notepad and Minecraft, session lock, device removal, and a game run as administrator.
+- Keyboard and mouse tracking in Notepad and Minecraft, session lock, device removal, and a game run as
+  administrator.
 
 ## Development
 
-### Layout
-
 | Path | What it is |
 |---|---|
-| `overlay/` | The character page (three.js r128, vendored). `?stream` is OBS mode. |
-| `overlay/panel.html` | The settings panel. |
-| `app/atorie` | The server, settings, export. It contains no input code. |
+| `overlay/` | The character page (three.js r128, vendored) and the panel. `?stream` is OBS mode. |
+| `app/atorie` | The server, settings and export. It contains no input code. |
 | `app/atorie-input` | Keyboard and mouse listener. The only place input code may exist. |
 | `app/atorie-voice` | Microphone, mouth and emotion. The only place microphone code may exist. |
-| `tools/` | The mock server, screenshot tool and voice templates script. |
-| `tests/` | JavaScript tests: overlay, panel, character and the end-to-end test. |
-| `scripts/` | `check.sh` (everything) and `package.sh` (the Windows download). |
-| `docs/` | The spec, the plans and how the character should look. |
-| `licences/` | Attributions and licence texts shipped in the zip. |
+| `tools/` | Mock server, screenshot and measurement tools, voice templates. |
+| `tests/` | JavaScript tests: overlay, panel, character and end to end. |
+| `scripts/` | `check.sh` (everything) and `package.sh` (the Windows zip). |
+| `docs/` | The [spec](docs/SPEC.md), the plans, pictures and logo. |
+| `prototype/` | The first design, frozen to compare against. |
 
-### Commands
+`nix develop` opens a shell with Rust (and the Windows target), Node and a headless Chromium. These commands
+are run on a Mac, from the top folder of the repository.
 
-Enter the development shell with `nix develop`. It sets up Rust with the Windows target, Node, and a
-Chromium headless browser (`CHROME`).
+Work on the pages with a stand-in for the server, then open the address it prints:
 
-- Run the server: `cd app && cargo run -p atorie`.
-- Work on the overlay with a stand-in for the server: `node tools/mock-server.mjs`, then open the printed URL.
-- Full check: `nix develop -c ./scripts/check.sh`. It runs formatting, Rust tests and clippy, the Windows
-  cross-build and the JavaScript tests, including the end-to-end test.
-- End-to-end test alone: `nix develop -c node --test tests/end-to-end.test.mjs`. It builds `atorie` and
-  `atorie-voice`, feeds `atorie-voice` a WAV through a test-only wrapper, drives the real overlay in Chrome, and
-  checks that the mouth opens in speech, closes in silence and hushes when voice is switched off. It uses a
-  temporary settings folder and a free port, and it checks that nothing is left running. It never opens a
-  microphone.
-- Windows download: `nix develop -c ./scripts/package.sh` builds `dist/atorie-windows.zip`. Before it packages
-  anything, it checks the imports of the three programs (see below). To copy the emotion file into
-  `dist/atorie/` for your own use, pass its path: `./scripts/package.sh path/to/model.int8.onnx`. It checks the
-  SHA-256 first. The file never goes into the zip, because it has no licence of our own to redistribute.
+```sh
+nix develop -c node tools/mock-server.mjs
+```
 
-### Import rules
+Run the real server. Tracking needs Windows.
 
-`scripts/package.sh` fails the build if:
+```sh
+nix develop -c cargo run --manifest-path app/Cargo.toml -p atorie
+```
 
-- `atorie.exe` or `atorie-voice.exe` imports any of the six input APIs (`RegisterRawInputDevices`,
-  `GetRawInputData`, `SetWindowsHookEx`, `GetAsyncKeyState`, `GetKeyboardState`, `RegisterHotKey`),
-- `atorie.exe` or `atorie-input.exe` imports an audio API (WASAPI, waveIn/waveOut, DirectSound, Media Foundation
-  and their DLLs),
-- any program needs a DLL that is not one of Windows' own, or an import it cannot name, such as a delay-load
-  table.
+Check everything (format, Clippy, Rust tests, the Windows cross-build and the JavaScript tests):
 
-No DLL beyond Windows' own is needed.
+```sh
+nix develop -c ./scripts/check.sh
+```
 
-### Voice engine choices
+Run only the end-to-end test. It feeds a sound file to the voice program and never opens a microphone:
 
-Section numbers refer to [docs/plans/voice.md](docs/plans/voice.md).
+```sh
+nix develop -c node --test tests/end-to-end.test.mjs
+```
 
-- **Capture:** `cpal` in shared mode (so OBS and Discord can use the microphone too), `rubato` to 16 kHz mono.
-  Nothing allocates or locks in the audio callback.
-- **Mouth gate:** Earshot opens quickly and Silero VAD confirms, both embedded. A level gate sits on top.
-- **Mouth shape:** 12 MFCCs against vowel and closed-mouth templates built from CMU ARCTIC. Calibration is
-  optional. Neural viseme models and OVRLipSync were rejected.
-- **Emotion:** voice prosody always, and SenseVoiceSmall (INT8) when the file is present. SenseVoice's
-  output is read only for its emotion and event rows, never decoded to text.
-- **Runtime:** `rten` 0.28, pure Rust, so no `onnxruntime.dll` is needed. It is about 1.5 times slower than
-  ONNX Runtime on the Mac test, and it can be swapped later behind one trait.
-- **Protocol:** one JSON line per message, with only numbers leaving the child. The full protocol is in
-  `docs/SPEC.md`.
+Build the Windows zip. To also copy your downloaded emotion model into `dist/atorie/`, add its path. The model
+never goes into the zip.
 
-### Decisions
+```sh
+nix develop -c ./scripts/package.sh path/to/model.int8.onnx
+```
 
-- The character and the panel are web pages, the character drawn with three.js r128. There is no GPUI window.
-  The panel docks in OBS as a Custom Browser Dock.
-- The server binds to 127.0.0.1 only, and checks both the token and the Origin header.
-- Tracking is off at every launch, and off means the input program is not running.
-- Input is listen-only: no drivers, no injection, no hooks into game processes, no game memory.
-- The Windows build is a cross-build from macOS. What has run on Windows is listed in Status.
-- Riot games are the streamer's decision, after asking Riot support.
+`package.sh` fails if `atorie.exe` or `atorie-voice.exe` imports a keyboard or mouse input API, if
+`atorie.exe` or `atorie-input.exe` imports an audio API, or if any program needs a DLL that does not come with
+Windows.
 
-### Licences
+## Licences
 
-Third-party works are listed in `licences/ATTRIBUTIONS.md`: three.js (MIT), Silero VAD (MIT), CMU ARCTIC
-(attribution required) and the Rust crates. The package script writes `THIRD-PARTY-RUST.txt` from the locked
-versions. The optional SenseVoiceSmall model is not included, and its licence is in the same file.
+Atorie is under the [MIT licence](LICENSE). Third-party parts keep their own licences:
 
-Open items before a public download: the project's own licence is not yet set in this repository, and some
-Rust crates in the build (`rten`, `earshot`, `dasp_sample`) ship no licence file in their packages. The
-package script lists them with their authors and repositories, and their licence texts must be added from
-those repositories.
+| Part | Where | Licence |
+|---|---|---|
+| three.js r128 | `overlay/vendor/three.min.js` | [MIT](overlay/vendor/three.LICENSE) |
+| Silero VAD | `app/atorie-voice/assets/silero_vad.onnx` | [MIT](licences/Silero-VAD-MIT.txt) |
+| CMU ARCTIC speech clips, and the vowel templates made from CMU ARCTIC | `app/atorie-voice/tests/clips/`, `app/atorie-voice/assets/vowels.json` | [CMU, with attribution](licences/CMU-ARCTIC-COPYING.txt) |
+| Rust crates | Downloaded when you build | Each crate's own |
+| SenseVoiceSmall (optional) | Not included | Its own, see above |
+
+More detail is in [attributions](licences/ATTRIBUTIONS.md) and the
+[test clip notes](app/atorie-voice/tests/clips/ATTRIBUTION.md).
+
+This repository offers no built programs. If you share your own build, include `LICENSE`, and add the licence
+texts for the `rten` crates, `earshot` and `dasp_sample`: their packages ship no licence file. `package.sh`
+lists each one with its authors and repository.

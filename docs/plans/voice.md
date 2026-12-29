@@ -1,7 +1,7 @@
 # Voice and emotion engine: plan
 
-Date: 2026-12-28. Status: proposal, no product code written. Written before the app was renamed; names are as
-they are now.
+Date: 2026-12-28. Written as a plan before the voice code and before the app was renamed; names are as they
+are now. Later measurements have their own dates.
 Paths are as in this repository. "Measured" means run for this plan on an M2 Pro Mac, unless it says Windows. The Windows
 checks of 2026-12-28 are in [docs/windows-checklist.md](../windows-checklist.md) and are noted where they apply.
 
@@ -22,7 +22,7 @@ One Rust program, `app/atorie-voice`, with no DLL and no network code.
 ordinary talk. In our test, when the section 5 rules named an emotion it was the right one 68% of the time on acted
 speech, but only 36% on conversational TV speech. So it must change mood rarely, fall back to neutral, and lose to a manual mood.
 
-**Owner decisions: none block the work.** No money, account or non-commercial licence is needed.
+No money, account or non-commercial licence is needed.
 Two costs to know about: the optional emotion file is a 239 MB file, and with it the voice program peaks at about 509 MB of RAM while voice is on (Windows, 2026-12-28; the Mac figure was 325 MB).
 
 ## 1. Audio capture
@@ -173,7 +173,7 @@ OVRLipSync (Meta lists it as end of life); uLipSync itself (MIT, but Unity C#: w
 
 **Use both: prosody always, SenseVoiceSmall when its file is present.**
 
-The emo2 revision favours visible emotion sooner: fewer bootstrap windows, faster smoothing and
+The visible-emotion revision favours emotion that shows sooner: fewer bootstrap windows, faster smoothing and
 one-window clear anger/sadness. After the first 10 windows, expressive windows teach the baseline
 less (weight .1) but are never excluded. Neutral evidence (NEUTRAL at least .1 and the model's
 strongest answer) returns the mood to neutral. The absolute route lets a strongest happy answer
@@ -232,6 +232,11 @@ Protect the game regardless:
   queue are never held up. Only the moods update more slowly
 - the schedule uses each run's measured wall time, and evaluation replays use a fixed cost (200 or 500 ms), so the
   cadence is the same on every machine
+
+### Feature recipe
+80 mel bins, 25 / 10 ms, Hamming, no dither, samples at 16-bit scale, stack 7 frames every 6, then the mean
+and scale in the ONNX metadata; inputs `language` 0 and `text_norm` 15. Compare with a saved reference: a
+wrong recipe still gives plausible answers.
 
 ### Privacy rule for this model
 SenseVoice is a speech-to-text model, so its output contains the words spoken. Read only output rows 1 (emotion) and
@@ -394,7 +399,7 @@ change, each settings change and once a second.
 Basic is neutral or hype only. Hype requires prosody arousal > 1/s for three consecutive analysed
 windows; staying uses half the threshold, with the same hold. It decides after five earlier windows,
 learns every window at weight 1, smooths over 1.5 s, has zero valence and no laugh. Its behaviour is
-the same as before emo2. Excitement can be anger; prosody cannot reliably tell them apart.
+the same as before the visible-emotion revision. Excitement can be anger; prosody cannot reliably tell them apart.
 
 ### Evaluation and selection
 
@@ -404,11 +409,11 @@ hash split and ARCTIC tuning speakers are awb, bdl and clb. Settings were chosen
 speakers only. MELD is reporting only. Report speakers were visible while earlier versions were
 chosen, so this is not an untouched benchmark.
 
-The sad task experiments and latest tuning/report figures are in section 8. The following
-paragraph records the earlier emo2 selection. Sad retains the task-start rule: the tested changes
+The sad-mood experiments and latest tuning/report figures are in section 8. The following
+paragraph records the earlier visible-emotion selection. Sad keeps its earlier rule: the tested changes
 that improved recognition failed recovery or calm reading.
 
-The emo2 aim of a median delay of 4 s or less to happy or hype was **not met** on tuning speakers:
+The visible-emotion aim of a median delay of 4 s or less to happy or hype was **not met** on tuning speakers:
 4.4 s with 6 of 9 heard. Three further settings were tried. A happy floor of .045 changed nothing
 measured. Smoothing over .25 s lost a recovery case. A neutral-evidence floor of .15 heard 8 of 9
 with recovery intact, but at 4.6 s; its effect on calm reading was not measured. None was adopted.
@@ -570,14 +575,14 @@ opening and Mouth size 100%.
 - Scale every mood by `level` (a manual mood counts as 1) and blend over about 250 ms. Typing paws, blinking and glasses keep working in every mood.
 - All 9 outfits must be checked: hats and the hoodie can cover brows.
 
-The drawn result is in `docs/reference/` (`mouths.png`, `moods.png`, `moods-by-outfit.png`). The owner should approve it before merge.
+The drawn result is in `docs/reference/` (`mouths.png`, `moods.png`, `moods-by-outfit.png`).
 
 ## 8. Test plan
 
 `cargo test` uses small committed clips; the larger sets run from a script and are never committed.
-**Live speech is untested** until the manager checks the owner on their Windows PC: five tries each
-of happy or excited, angry and sad, followed by five minutes of normal talk. Recorded clips do not
-prove the owner target of 10/15 correct within 4 s with at least 3/5 for each mood.
+**Live speech is untested** until it is checked on a Windows PC: five tries each of happy or excited,
+angry and sad, followed by five minutes of normal talk. Recorded clips do not prove the live target of
+10/15 correct within 4 s with at least 3/5 for each mood.
 
 | Clip source | Licence | Use |
 |---|---|---|
@@ -602,11 +607,11 @@ prove the owner target of 10/15 correct within 4 s with at least 3/5 for each mo
 | Vowel frames with the mouth open | >= .95 | .99 |
 | Keyboard and mouse: mouth open | <= 2% of time | 0% |
 | Breath: mouth open | <= 6% | 3% |
-| Onset, analysis only | 42-clip protocol: median <= 50 ms, p90 <= 80 ms | Prototype: 32, 68. T3: 46.0 / 72.5 ms (n=19); continuous stream: 50.8 / 81.6 ms (n=76, report only). Owner raised median limit from 45 ms: 1 ms is within the noise of 19 onsets; estimated full path 5 + 3 + 46 = 54 ms, inside the 80 ms goal |
+| Onset, analysis only | 42-clip protocol: median <= 50 ms, p90 <= 80 ms | Prototype: 32, 68. Rust: 46.0 / 72.5 ms (n=19); continuous stream: 50.8 / 81.6 ms (n=76, report only). The median limit was raised from 45 ms: 1 ms is within the noise of 19 onsets; estimated full path 5 + 3 + 46 = 54 ms, inside the 80 ms goal |
 | Laughter clips flagged | >= 70% | 73% (22 of 30 ESC laughing clips, streamed through `laughter_stream`, normal cost); keyboard 0 of 30, mouse 0 of 30, breathing 0 of 30, coughing 1 of 30 |
 | Laughter on speech clips | <= 2% | 0% (CREMA-D and MELD clips, report and tune speakers) |
 | Model on acted clips: balanced accuracy | >= .45 | .495 report speakers, bootstrap included |
-| Model on acted emotional clips: named coverage / named precision | Coverage >= 33%, a regression floor; target 45%. This branch introduced the gate at 45% for earlier rules, and the manager set it to 33% after the recovery rules lowered coverage. Precision >= 70% | 36.2% / 88.7%. Passes; coverage is below the 45% target |
+| Model on acted emotional clips: named coverage / named precision | Coverage >= 33%, a regression floor; target 45%. The gate was 45% for earlier rules, and was lowered to 33% after the recovery rules lowered coverage. Precision >= 70% | 36.2% / 88.7%. Passes; coverage is below the 45% target |
 | Model on acted clips: neutral stays neutral | >= .88 | .980 report speakers |
 | Model on conversational clips | balanced accuracy >= .34; report neutral retention honestly | balanced .353, named precision .432, neutral retained .790; `main` .335 / .459 / .827 |
 | Basic on acted clips: hype on angry or happy clips | >= 20% | 25.4%, bootstrap included |
@@ -617,7 +622,7 @@ prove the owner target of 10/15 correct within 4 s with at least 3/5 for each mo
 | `level`, hand-worked | the examples below, to two decimals | unit test `level_examples` passes |
 | Socket closes during a mood, an open mouth and a laugh | overlay returns to the voice-off picture without a `hush`; keys released | not measured |
 | Snapshot on connect | exactly the frames and order in section 6, for both roles, voice on and off | not measured |
-| Mood changes on neutral reading, live, real time, 3 minutes per report speaker | Model mean <= 4 a minute, no speaker above 5. Owner-approved trade-off from the original 2 | Model mean 2.92, max 4.00; basic mean .33. Each speaker has only 74 to 82 s of unique speech looped to 180 s, so later episodes are not independent, and the run resolves .33 a minute |
+| Mood changes on neutral reading, live, real time, 3 minutes per report speaker | Model mean <= 4 a minute, no speaker above 5. Accepted trade-off, up from the original 2 | Model mean 2.92, max 4.00; basic mean .33. Each speaker has only 74 to 82 s of unique speech looped to 180 s, so later episodes are not independent, and the run resolves .33 a minute |
 | Any mood after silence | neutral within 12 s | 10.0 s in both modes, after real speech |
 | Emotion thread, live, real time | <= 20% of one core, per instance | **18.3% model, .23% basic**, four instances in real time, arm64 macOS release. Historical M2 Pro run: 19.0% model, .5% basic. Windows, 2026-12-28: 18.6% model and 2 to 5% basic, on a recorded speech file played in real time |
 | Live path with a slow model: no drops, no gaps, bounded lag, budget | 0 dropped, 0 gaps, lag < 1 s, <= 20% | Committed test `live_pace_with_a_slow_model_drops_nothing_and_keeps_the_budget` (250 ms classifier, 6 s paced): passes. Paced reading worst lag .390 s; blocks are queued on the worker thread, so the lag is the analysis time in the single-thread test |
@@ -625,11 +630,11 @@ prove the owner target of 10/15 correct within 4 s with at least 3/5 for each mo
 | Unusual 5 s opening, then neutral speech, per report speaker | neutral within 30 s, >= 90% neutral in the last minute | 24 of 24, worst 95%, slowest 13.1 s |
 | Saved profile that no longer fits, then neutral speech | same | 24 of 24, worst 98%, slowest 8.0 s |
 
-### Sad task, 2026-12-29
+### Sad mood, 2026-12-29
 
 The target is not met. Parameters were chosen only on the nine tuning speakers. No further search
-used the eight report speakers. Before means the rules at task start, `be0332d`, frozen in
-`response::task_before`; the older emo2 comparison below uses `main` instead. All response figures
+used the eight report speakers. Before means the rules before this work, `be0332d`, frozen in
+`response::task_before`; the older comparison below uses `main` instead. All response figures
 use sensitivity 1, contiguous 16 ms blocks, the RMS speech proxy, and fixed analysis costs. Each
 speaker has one deterministic trial per emotion and cost, not five independent attempts. Audio
 latencies omit inference and presentation time. No scheduling, window length or speech minimum changed.
@@ -671,7 +676,7 @@ waiting. It does not shorten the 3 s window or the one-second minimum cadence.
 
 | Setting | Sad onset within 4 s | Sad after minute within 4 s | Recovery | Decision |
 |---|---:|---:|---|---|
-| Task start | 1/9 | 0/9 | 54/54 | Reference |
+| Before | 1/9 | 0/9 | 54/54 | Reference |
 | Dominant SAD > .10, no relative/arousal guard | 8/9 | 8/9 | fails, worst neutral tail 30% | Reject |
 | Absolute floor .30 alone | 6/9 | 7/9 | fails, worst tail 39% | Reject |
 | Floor .30, S > .5, arousal < .5 | 6/9 | 7/9 | fails, worst tail 50% | Reject |
@@ -697,7 +702,7 @@ that subset.
 #### Report speakers, before and after
 
 Each cell contains the number heard within 4 s, then within 10 s. Every row has eight speakers.
-Before is the task-start rule. After is the final happy-only change. No previously detected
+Before is the earlier rule. After is the final happy-only change. No previously detected
 happy/hype or angry speaker is lost at either deadline or cost, checked by ordinal.
 
 | Cost | Emotion so far | Mood | Before: 4 s; 10 s | After: 4 s; 10 s | Before / after median s |
@@ -767,7 +772,7 @@ Mean changes/min are .33 basic and 3.08 model. CPU share per instance is .42% an
 core respectively, below 20%. Maximum model run cost is 237 ms. Worst lag is below one second.
 Paced false sad averages .50 entries/min in model mode. The paired fixed-cost before/after figure
 is .25 entries/min; the measured-cost schedule samples different windows, so these are separate
-measurements. There was no fresh paced task-start run, and no claim of a CPU improvement.
+measurements. There was no fresh paced run of the earlier rules, and no claim of a CPU improvement.
 
 The final `voice-eval.sh --full` exits 0: rules/model reference, engine integration, corpus,
 response, recovery, both calm-reading checks, joined reference, laughter and silence all pass.
@@ -793,31 +798,30 @@ using the real speech gate and measured model cost, without the test cache. The 
 The child emitted real `mood` JSON lines with level 1 for each of these moods. Neutral returned at
 154.026 s, compared with reference 154.000 s. Stderr was empty, stdin close exited 0 in .023 s,
 and the temporary WAV was deleted. This checks the consumer path, not accuracy on another set of
-speakers; even this happy trial misses 4 s. The overlay was not checked in this sandbox.
+speakers; even this happy trial misses 4 s. The overlay was not checked in this run.
 
 The final project check passes format, clippy, workspace Rust tests and the Windows cross-build.
 The script exits 1 because the Node browser checks have no available Chrome-family browser with
-CHROME unset. Those browser checks were not run; the reviewer owns them. One earlier concurrent
+CHROME unset. Those browser checks were not run. One earlier concurrent
 debug pacing test failed its wall-clock budget; the subsequent project Rust run passes it.
-Live speech on the owner's Windows PC remains untested.
+Live speech on a Windows PC remains untested.
 
-### Historical emo2 before/after, sensitivity 1
+### Historical before/after of the visible-emotion revision, sensitivity 1
 
 Measured 2026-12-29 on arm64 macOS with `tools/voice-eval.sh --full`, with other work running on the
 machine. **Before** is the rules on `main`, replayed by the same harness on the same audio and
 clock. **After** is section 5. Report speakers only; nothing was tuned on them in the final run.
 
-**Accepted and open.** The manager accepted these figures on 2026-12-29. The next emotion task is
-to take them up.
+**Accepted and open.** These figures were accepted on 2026-12-29 and are still to be improved.
 
 - After one minute of happy speech, happy or hype is still shown for 5 of 8 speakers, below the
   expected 7. `main` is at 2 of 8.
 - After one minute of angry speech, angry is still shown for 7 of 8. `main` is at 0 of 8.
 - On a slow PC (500 ms a run) these are 6 and 5 of 8.
 
-**Coverage gate.** Acted emotional coverage is 36.2%; `main` is at 25.3%. This branch introduced the
-gate at 45% for earlier rules. The manager set it to a regression floor of 33% after the recovery
-rules lowered coverage. 45% stays the target and is not met.
+**Coverage gate.** Acted emotional coverage is 36.2%; `main` is at 25.3%. The gate was 45% for earlier
+rules. It is now a regression floor of 33%, after the recovery rules lowered coverage. 45% stays the
+target and is not met.
 
 | Clip metric | Before | After |
 |---|---:|---:|
@@ -871,7 +875,7 @@ for one speaker fewer (two fewer on a slow PC). Sad stays weak.
 | sad | yes | 8/8; 100%; 5.0 | 8/8; 100%; 5.0 |
 
 `main` passes these too, as it learns every window. The lock-in (sad opening, then ANGRY for most of
-the last minute) was in an earlier emo2 version that skipped expressive windows.
+the last minute) was in an earlier version of that revision that skipped expressive windows.
 
 **Calm reading**, live, mood changes a minute:
 
@@ -907,49 +911,8 @@ Also test: output contains only the allowed keys and types; no transcript, file 
 **Only a person at the PC can check:** unplugging the mic, changing the default mic, OBS and Discord sharing it, exclusive mode, blocked mic access, CPU
 next to a game, lip-sync by eye in a recording, and whether anti-cheat objects.
 
-## 9. Tasks
-
-The finished work lands in this repository as branch `voice`.
-The import of the app tree must land first. Then T1; T2 to T6 can run side by side; T7 and T8 last. Paths without a folder are in `app/atorie-voice/`.
-
-| # | Task | Owns | Needs | Proof |
-|---|---|---|---|---|
-| T1 | Contract. **Stubs** with fixed signatures: `audio`, `mouth`, `emotion`. **Finished code:** program start, engine, calibration, messages. Section 6 goes into the spec | `docs/SPEC.md`, `CLAUDE.md`, `app/Cargo.toml`, `app/Cargo.lock`, `Cargo.toml` with all dependencies, `src/main.rs`, `src/wire.rs`, `src/engine.rs`, `src/calib.rs`. Creates `src/audio/mod.rs`, `src/mouth/mod.rs`, `src/emotion/mod.rs`, then hands them to T2, T3 and T4 | import | Builds for Mac and Windows. A test for every message. Exits when stdin closes. Engine and calibration tests with fake modules, listed below |
-| T2 | Capture: mic list, stream, reconnect, resample, WAV input, faults | `app/atorie-voice/src/audio/` | T1 | WAV in at 44.1 and 48 kHz gives the same tone at 16 kHz; fake-device tests for lost, busy and default change; Mac mic runs 10 minutes |
-| T3 | Mouth: gate, MFCC, templates, live `lo` and `hi`, fitting a vowel template from given frames | `src/mouth/`, `assets/silero_vad.onnx`, `assets/vowels.json`, `tests/mouth.rs`, `tests/clips/`, `tools/voice-templates.py` | T1 | Mouth rows of section 8, including the four input levels |
-| T4 | Emotion: prosody, SenseVoice features and tags, baseline, mood rules, `level` | `src/emotion/`, `tests/emotion.rs` | T1 | Emotion rows of section 8, including the `level` examples; missing and corrupt model both give `basic`; no text decoded |
-| T5 | Server: child runner shared with tracking, voice child, routing, config, upgrade | `app/atorie/src/{child,voice,tracking,app,protocol,config,settings,main,export}.rs` | T1 | Existing tests pass; fake child tests as in `tracking.rs`; old `settings.json` keeps its token; voice off at launch; stopping voice does not release keys; export holds no mic id; snapshot matches the section 6 table |
-| T6 | Character: mouth, brows, moods, talking motion, mood order | `overlay/index.html`, `overlay/options.js` | T1 | `tools/shots.mjs`: voice-off shots identical; sheet of 6 moods x 6 mouths x 9 outfits for owner approval; `hush`, a closed socket, and `state` with `voice` false each return to baseline |
-| T7 | Panel and mock: voice section, meter, calibration, fake voice | `overlay/panel.html`, `tools/mock-server.mjs` | T5, T6 | Works at 300 px; switch shows server state; every fault has a plain message; calibration shows example words; in `basic` the unavailable moods are disabled with the reason |
-| T8 | Evaluate, package, Windows check | `tools/voice-eval.*`, `README.md`, `licences/`, emotion file | all | Section 8 table filled in; person's checklist done on Windows |
-
-**T1 in detail**
-
-| File | State after T1 | What it does |
-|---|---|---|
-| `src/audio/mod.rs` | stub | List mics; open a mic or WAV and deliver 16 kHz mono in blocks of 256 samples; report faults |
-| `src/mouth/mod.rs` | stub | Take one block, return `open`, `v`, level, noise and confirmed-speech. Accept tune values and a saved profile. Fit one vowel template from blocks; report noise, `lo` and `hi` |
-| `src/emotion/mod.rs` | stub | Take blocks plus the speech flag, return mood, level, arousal, valence and laugh when they change. Accept tune values and a saved profile. Report feature means and sds. Say whether it runs as `model` or `basic` |
-| `src/engine.rs` | finished | Moves audio to mouth and emotion and results to stdout, at the rates in section 6. Applies `tune`. Keeps slow emotion work off the mouth's thread |
-| `src/calib.rs` | finished | Runs the steps, repeats weak ones, handles cancel, and builds, checks and loads the one combined profile from the mouth and emotion parts |
-| `src/main.rs` | finished | Arguments, stdin, stdout, exit |
-
-T1 tests with fake modules: a full calibration gives the seven steps in order, then `done` and one `profile` under 4 KB; a weak step repeats; cancel and failure keep the old
-profile; a profile saved and loaded is unchanged; `tune` reaches both modules without a restart; a slow fake emotion module does not delay `mouth` lines;
-`mouth` obeys its rate limit but sends opening and closing at once.
-
-T2, T3 and T4 replace the stub bodies and may add files beside them. They do not change a signature or any file T1 owns; if one is wrong, it goes back to T1.
-
-Notes for whoever does them:
-- **T3 before T4 if only one agent is free.** The mouth is the larger visible win, and it works without the model.
-- **T4 needs the feature recipe:** 80 mel bins, 25 / 10 ms, Hamming, no dither, samples at 16-bit scale, stack 7 frames every 6, then the mean and scale in
-  the ONNX metadata; inputs `language` 0 and `text_norm` 15. Compare with a saved reference: a wrong recipe still gives plausible answers.
-- **T5:** `tracking.rs` runs one child and its `finish` resets the whole state. Voice needs its own child and its own state.
-- **T8, emotion file:** a separate zip with `sensevoice-small.int8.onnx`, its licence, attribution and checksum, unzipped beside the exe. Atorie never downloads
-  anything itself. Tested file, SHA-256: `c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51`.
-
 ## Known from the earlier OBS test on Windows
-Reported as passed by the project owner's side; not re-run for this plan. It used the app without voice.
+Reported as passed earlier; not re-run for this plan. It used the app without voice.
 - The overlay is transparent in OBS.
 - Scene and colour changes show live.
 - The Browser Source passes the socket's Origin check. The voice messages use the same socket, so they need no change there.

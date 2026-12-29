@@ -60,7 +60,7 @@ const ARCTIC_REPORT: [&str; 4] = ["jmk", "ksp", "rms", "slt"];
 /// 74 to 82 s of unique speech; the reading loops it to 180 s, so later mood episodes largely
 /// repeat earlier audio and the three minutes are not independent samples.
 const READING_SECONDS: usize = 180;
-/// Owner-approved calm-reading trade-off for earlier, more visible emotion.
+/// Accepted calm-reading trade-off for earlier, more visible emotion.
 /// Three minutes of looped speech resolves only .33 changes/minute.
 const MOOD_CHANGES_MAX_MEAN: f64 = 4.0;
 const MOOD_CHANGES_MAX_SPEAKER: f64 = 5.0;
@@ -83,7 +83,7 @@ fn wav(path: &Path) -> Vec<f32> {
         .map(|v| v.unwrap() as f32 / 32768.)
         .collect()
 }
-/// Stand-in for the T3 gate: -50 dBFS RMS, as in the production default.
+/// Stand-in for the speech gate: -50 dBFS RMS, as in the production default.
 fn gate(block: &Block) -> bool {
     block.samples.iter().map(|x| x * x).sum::<f32>() / 256. > 10_f32.powf(-50. / 10.)
 }
@@ -465,8 +465,8 @@ fn corpus() {
         eprintln!("{name} AFTER report: {report:?}");
         let checks = if name == "acted" {
             vec![
-                // This branch introduced this gate at 45%, for earlier rules. The manager set it
-                // to 33% after the recovery rules lowered coverage. 45% stays the target.
+                // This gate was 45% for earlier rules. It was lowered to 33% after the recovery
+                // rules lowered coverage. 45% stays the target.
                 (
                     report.emotional_names >= 0.33,
                     "acted emotional coverage below the 33% floor",
