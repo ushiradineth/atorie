@@ -146,6 +146,6 @@ These are not voice checks, but they are still open. Each one with a game needs 
 23. **[PC] Minecraft.** Keyboard and mouse both on, then keyboard only, then mouse only. Check that each switch
     does what it says. *Record:* pass or fail for each.
 24. **[PC] Session lock and device removal.** Lock the desktop with the tracking on: the overlay lets go of all
-    keys. Unplug the keyboard: the same. This locks the user's desktop, so the person does it.
+    keys. Unplug the keyboard: the same. This locks the desktop, so a person does it.
 25. **[PC] Game as administrator.** Run a game as administrator with tracking on. Check whether the keys reach
     Atorie. If they do not, say so: Atorie does not ask for elevation.

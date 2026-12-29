@@ -699,7 +699,7 @@ mod corpus {
             onsets.len()
         );
         assert!(coverage[0] as f32 / coverage[1] as f32 >= 0.95);
-        // Owner raised the old 45 ms median limit to 50 ms: measured 46.0/72.5 ms
+        // The old 45 ms median limit was raised to 50 ms: measured 46.0/72.5 ms
         // (median/p90, 19 onsets); continuous-stream 50.8/81.6 ms remains reported.
         // The 1 ms miss is within that sample's noise; 5 ms buffer + 3 ms resampler
         // + 46 ms analysis = 54 ms, inside the 80 ms end-to-end goal.

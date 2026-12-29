@@ -39,7 +39,7 @@ fn repeat_audio(source: &[f32], seconds: usize) -> Vec<f32> {
 }
 
 #[test]
-#[ignore = "sad task tuning speakers only, cached clip and calm-reading checks"]
+#[ignore = "sad-mood tuning speakers only, cached clip and calm-reading checks"]
 fn grid_experiment_sad() {
     let root = assets().unwrap();
     let path = model_path().unwrap();
@@ -259,7 +259,7 @@ fn streaming_response() {
     }
 }
 
-/// Rules at the start of the sad task, independent of subsequent default tuning.
+/// Rules before the sad-mood work, independent of subsequent default tuning.
 pub(super) fn task_before() -> Params {
     Params {
         floor: baseline::FLOORS,

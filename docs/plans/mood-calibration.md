@@ -9,10 +9,10 @@ unchanged from shipped 60%; happy and sad remain below 60%. Calm reading average
 
 ## Data and counting
 
-Use the reviewer's cached `rv-<speaker>-<holdout>.json` traces and `review_onsets`
-test from `/private/tmp/claude-501/s/437261729011/scratchpad/rv`, copied without edits.
-This revision runs numeric replay only: no new recording, audio extraction or inference.
-The source test streams production `Emotion::process` with contiguous 256-sample
+The figures come from the study's temporary data: one cached trace per speaker and
+holdout, and an onset test, both used without edits. The study's last revision replays
+numbers only: no new recording, audio extraction or inference. The traces were made by
+streaming production `Emotion::process` with contiguous 256-sample
 blocks, three-second windows, RMS -50 dBFS speech proxy and 200 ms simulated cost.
 It does not measure live capture, Silero, presentation latency or Windows speed.
 
@@ -127,11 +127,11 @@ fallback or different-mic response was validated. Skipping calibration remains s
 
 Worth trying later: personal data does help sad, from 28.8% to 46.5% in the pooled
 strict-entry count with five-second enrolment, but calm worsens from 2.30 to 5.27/minute.
-That gain is worth an owner-specific experiment with more unique neutral and mild
+That gain is worth a streamer-specific experiment with more unique neutral and mild
 speech, separate sentences and sessions, and a stronger reject rule. It does not yet
 justify building calibration, a new protocol, panel flow or profile schema.
 
-Acted clips by other people are not the owner's live voice. The final check belongs
-to the manager with the owner on their Windows PC: five tries per mood, at least
+Acted clips by other people are not the streamer's live voice. The final check is a live
+one on the streamer's Windows PC: five tries per mood, at least
 10/15 correct within four seconds and 3/5 each, and at most five wrong moods in five
 minutes of normal talk. Keep the app and v1 profile loading unchanged until that evidence exists.

@@ -59,7 +59,7 @@ They are edge cases, not evidence of performance on real noises.
 Official source: https://github.com/snakers4/silero-vad
 Release: v6.3. Commit: 63d4a2a7bfce8cd9bb39ed8fa0afcb5236d73e01.
 Upstream path: src/silero_vad/data/silero_vad.onnx.
-Local copy supplied by the coordinator; original fetched 2026-12-28.
+Original fetched 2026-12-28.
 SHA-256: f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31.
 Licence: MIT (full text below). Model is unmodified.
 

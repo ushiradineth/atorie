@@ -5,15 +5,10 @@ Status: units 1 and 2 done; 3 and 4 tested on Windows except the items listed; 5
 Goal: Atorie runs in OBS on Windows, everything about Shu can be changed from a panel inside OBS, and
 keyboard/mouse tracking can be completely absent while an anti-cheat game runs.
 
-## How to use this plan
+## How to read this plan
 
-- Read `CLAUDE.md`, `docs/SPEC.md`, then this file. They agree; if you find a conflict, stop and ask.
-- Do the units in order, one at a time. Finish a unit's checks before starting the next.
-- Commit locally after each unit. Do not push, create a remote or publish anything.
-- Update "Progress" at the bottom with what was checked and the actual result. Never mark a check
-  passed that you did not run. Units 3, 4 and 5 have checks only a person at the Windows PC can do:
-  list those for the user and wait.
-- Do not add features, dependencies or settings that are not listed here.
+This is the plan the first version was built from. Units are in build order, and "Progress" at the bottom
+records what was checked and the result. `docs/SPEC.md` has the protocol.
 
 ## Settled decisions
 
@@ -198,12 +193,12 @@ Checks, as Rust tests where possible:
 - The exported file opened from `file://` animates with the server stopped and makes no network
   requests.
 
-### 3. OBS on Windows (user runs this)
+### 3. OBS on Windows (needs a person at the PC)
 
 Cross-build for `x86_64-pc-windows-gnu`. If that toolchain cannot be made to work from the Nix
 shell, stop and report the error; the alternative is building on the PC.
 
-Give the user these steps and wait for results:
+Steps at the PC:
 1. Run `atorie.exe`, add the overlay URL as a Browser Source at 1920x1080 with empty custom CSS.
 2. Add the panel URL under Docks > Custom Browser Docks.
 3. Check transparency over a game, live changes, scene switching and an OBS restart.
@@ -254,9 +249,9 @@ Checks:
 Check on Windows: from unzipping on an account without earlier settings to visible in OBS, following
 only the README.
 
-## Stop and ask the user
+## Stop conditions
 
-- Never test tracking on with a Riot game. That is the user's decision after asking Riot support.
+- Never test tracking on with a Riot game. That is the streamer's decision, after asking Riot support.
 - If input does not arrive while a game runs as administrator, report it. Do not request elevation.
 - If Vanguard names an Atorie file, stop work on tracking and report it.
 - If a default screenshot cannot be made identical to the baseline.
@@ -313,7 +308,7 @@ These results were recorded before the app was renamed. Program names are writte
     stripped only from the export. The overlay keeps it, and its text is hidden in stream mode.
   - Not checked: OBS itself, including whether its Browser Source and dock send the exact Origin
     header, and the Copy OBS URL button inside OBS. Unit 3 covers both.
-- [~] 3. OBS on Windows: partly done, 2026-12-28 (shuwin, Windows 11). Results:
+- [~] 3. OBS on Windows: partly done, 2026-12-28 (Windows 11). Results:
   - Passed in OBS on Windows:
     - Transparency: a red source under the overlay shows through.
     - Scene changed to Plain from the panel, live; the overlay is opaque.
@@ -325,17 +320,16 @@ These results were recorded before the app was renamed. Program names are writte
     - The exported HTML as a Local File source.
     - The Copy OBS URL button inside OBS.
     - An OBS restart.
-  - Cleaned up afterwards: test scene, atorie.exe, its settings folder and log, scheduled tasks.
   - Update, same day (voice run, see docs/windows-checklist.md): the exported HTML as a Local File source
     passed with atorie.exe closed. Still open: the panel as a dock, Copy OBS URL inside OBS, and the OBS restart.
-- [~] 4. Input program: done on macOS, Windows checks pending (user at the PC).
+- [~] 4. Input program: done on macOS, Windows checks pending (they need a person at the PC).
   - Mac: 14 tests for the key table, held keys, repeats, rate limit; 32 server tests; tracking
     end-to-end with a fake atorie-input (switches on and off, kill after 500 ms, release on exit,
     keystroke lines overlay-only, invalid lines dropped, overlay cannot switch tracking).
   - `atorie.exe` import table has none of the six APIs. `atorie-input.exe` imports GetRawInputData,
     RegisterRawInputDevices, RegisterHotKey, UnregisterHotKey.
   - Windows: `win.rs` cross-compiles and clippy is clean. Never run on Windows yet.
-  - Ran on shuwin (Windows 11, over Tailscale), 2026-12-28:
+  - Ran on Windows 11, 2026-12-28:
     - atorie-input alone, real scan-code keys and mouse: letters become block 4 down/up, mouse
       move and left click lines, exit 0 when stdin closes, Ctrl+Alt+F9 gives `stop` and exit.
     - atorie.exe in the desktop session, watched through an SSH tunnel: keyboard-only ignores
@@ -344,9 +338,8 @@ These results were recorded before the app was renamed. Program names are writte
       atorie-input.exe behind.
     - Another program holding Ctrl+Alt+F9: the panel gets `hotkey ok=false`.
     - atorie.exe imports none of the six input APIs (checked on the cross build).
-    - Not run: session lock (would lock the user's desktop), device removal, a game as
+    - Not run: session lock (would lock the desktop), device removal, a game as
       administrator, Notepad and Minecraft as named by the plan.
-    - Test files left in a test folder under C:\Users\shu. Scheduled tasks and the settings folder removed.
   - Notes: `SendKeys` does not send scan codes, so it can't test the keyboard listener; use
     keybd_event with KEYEVENTF_SCANCODE. `schtasks /change` asks for a password; recreate tasks.
   - Update, same day (voice run): that run did not test tracking. The open items above stay open.

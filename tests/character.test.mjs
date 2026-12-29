@@ -462,7 +462,7 @@ async function approvedBaseline() {
 test('browser: match the approved baseline; resets and expressions work', { timeout: 180_000 }, async t => {
   const temp = await mkdtemp(path.join(os.tmpdir(), 'atorie-character-'));
   t.after(() => rm(temp, { recursive: true, force: true }));
-  // Archive the approved baseline into this task's temporary directory, never the other live checkout.
+  // Archive the approved baseline into a temporary directory, never the other live checkout.
   const baseline = await approvedBaseline();
   const { stdout: archive } = await exec('git', ['archive', baseline, 'overlay'], { cwd: repo, encoding: 'buffer', maxBuffer: 8 * 1024 * 1024 });
   const tar = path.join(temp, 'baseline.tar');

@@ -1,4 +1,4 @@
-//! T3 owns this directory. Processing and calibration stay on the engine thread.
+//! Processing and calibration stay on the engine thread.
 use crate::{
     audio::Block,
     wire::{Tune, range},
