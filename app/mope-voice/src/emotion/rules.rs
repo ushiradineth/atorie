@@ -28,6 +28,8 @@ pub(super) struct Params {
     pub neutral_min: Option<f32>,
     /// Floors on H and A above which, as the strongest answer, the baseline score is not needed.
     pub absolute_min: Option<[f32; 2]>,
+    /// Let strong happy evidence and rising prosody bypass neutral cancellation and rival holds.
+    pub happy_rescue: bool,
 }
 impl Default for Params {
     fn default() -> Self {
@@ -44,6 +46,7 @@ impl Default for Params {
             expressive_weight: 0.1,
             neutral_min: Some(0.1),
             absolute_min: Some([0.06, 0.08]),
+            happy_rescue: true,
         }
     }
 }
@@ -168,7 +171,9 @@ impl Rules {
         if self.smooth.is_none()
             || silence >= 10.
             || tune.mood == 0
-            || (mode == Mode::Model && neutral_evidence(&pr, params))
+            || (mode == Mode::Model
+                && neutral_evidence(&pr, params)
+                && !happy_evidence(z, &pr, tune, params))
         {
             self.output.mood = Mood::Neutral;
             if silence >= 10. {
@@ -190,7 +195,8 @@ impl Rules {
             let held = current != Mood::Neutral
                 && at.saturating_sub(self.entered) < (tune.hold * 16000.) as u64;
             let candidate = choose(z, &pr, mode, tune, ready, params);
-            let interrupt = candidate == Mood::Surprised;
+            let interrupt = candidate == Mood::Surprised
+                || (mode == Mode::Model && happy_evidence(z, &pr, tune, params));
             let leave = !passes(current, z, arousal, s, 0.5, mode, &pr, params);
             let rival = candidate != Mood::Neutral
                 && candidate != current
@@ -261,6 +267,13 @@ pub(super) fn choose(
             Mood::Neutral
         };
     }
+    if happy_evidence(z, pr, tune, params) {
+        return if allowed(Mood::Hype, tune) {
+            Mood::Hype
+        } else {
+            Mood::Happy
+        };
+    }
     if neutral_evidence(pr, params) {
         return Mood::Neutral;
     }
@@ -293,6 +306,15 @@ pub(super) fn choose(
 /// Whether H, S, A, N or U at `i` is above each of the other four.
 fn strongest(pr: &[f32; 5], i: usize) -> bool {
     pr.iter().enumerate().all(|(j, p)| j == i || *p < pr[i])
+}
+fn happy_evidence(z: [f32; 8], pr: &[f32; 5], tune: &Tune, params: &Params) -> bool {
+    params.happy_rescue
+        && (allowed(Mood::Happy, tune) || allowed(Mood::Hype, tune))
+        && z[3] > 2. / tune.sense
+        && scores(z, Mode::Basic).0 > 1.5 / tune.sense
+        && scores(z, Mode::Model).0 > 0.8 / tune.sense
+        && pr[0] >= params.p_min[0]
+        && [1, 2, 4].into_iter().all(|i| pr[i] < pr[0])
 }
 pub(super) fn neutral_evidence(pr: &[f32; 5], params: &Params) -> bool {
     params

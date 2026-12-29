@@ -117,6 +117,7 @@ fn reading(root: &Path, speaker: &str, seconds: usize) -> Vec<f32> {
 #[derive(Default, Clone, Copy)]
 struct Stream {
     changes: usize,
+    sad_entries: usize,
     seconds: f64,
     runs: u64,
     max_run: Duration,
@@ -145,6 +146,7 @@ fn replay(
         let o = e.process(&b, gate(&b)).expect("output every block");
         if o.mood != last {
             out.changes += 1;
+            out.sad_entries += usize::from(o.mood == Mood::Sad);
             last = o.mood;
         }
     }
@@ -179,6 +181,7 @@ fn reading_paced(root: &Path, speaker: &str, model: Option<&Path>) -> Paced {
         let o = e.process(&b, gate(&b)).unwrap();
         if o.mood != last {
             out.stream.changes += 1;
+            out.stream.sad_entries += usize::from(o.mood == Mood::Sad);
             last = o.mood;
         }
     }
@@ -456,7 +459,7 @@ fn corpus() {
             }
         }
         eprintln!("{name} report class counts neutral/happy/angry/sad/surprised: {counts:?}");
-        let before = clip_scores(&all, classes, &tune, &previous_params(), Some(false));
+        let before = clip_scores(&all, classes, &tune, &response::task_before(), Some(false));
         let report = clip_scores(&all, classes, &tune, &params, Some(false));
         eprintln!("{name} BEFORE report: {before:?}");
         eprintln!("{name} AFTER report: {report:?}");
@@ -640,9 +643,10 @@ fn neutral_reading_and_cpu_paced() {
         let mut failures = Vec::new();
         for (spk, p) in &results {
             eprintln!(
-                "paced reading mode={mode:?} speaker={spk}: changes={} per_minute={:.2} runs={} max_run_ms={} worst_lag_ms={}",
+                "paced reading mode={mode:?} speaker={spk}: changes={} per_minute={:.2} sad_per_minute={:.2} runs={} max_run_ms={} worst_lag_ms={}",
                 p.stream.changes,
                 p.stream.per_minute(),
+                p.stream.sad_entries as f64 / (p.stream.seconds / 60.),
                 p.stream.runs,
                 p.stream.max_run.as_millis(),
                 p.worst_lag.as_millis()
@@ -888,6 +892,7 @@ fn previous_params() -> Params {
         expressive_weight: 0.1,
         neutral_min: None,
         absolute_min: None,
+        happy_rescue: false,
     }
 }
 

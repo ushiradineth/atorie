@@ -38,6 +38,87 @@ fn repeat_audio(source: &[f32], seconds: usize) -> Vec<f32> {
         .collect()
 }
 
+#[test]
+#[ignore = "sad task tuning speakers only, cached clip and calm-reading checks"]
+fn grid_experiment_sad() {
+    let root = assets().unwrap();
+    let path = model_path().unwrap();
+    let sets = record_clips(&root, &path);
+    let acted: Vec<_> = sets[0].iter().collect();
+    for (name, params) in [("before", task_before()), ("after", Params::default())] {
+        let scores = clip_scores(&acted, 4, &Tune::default(), &params, Some(true));
+        eprintln!("SAD TUNE {name}: {scores:?}");
+        for speaker in ARCTIC_TUNE {
+            let audio = reading(&root, speaker, READING_SECONDS);
+            let s = replay(&audio, Some(&path), params, &Tune::default(), NORMAL_COST);
+            eprintln!(
+                "SAD READING TUNE {name} {speaker}: changes_per_minute={:.3} sad_per_minute={:.3}",
+                s.per_minute(),
+                s.sad_entries as f64 / (s.seconds / 60.)
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "paired report-speaker calm reading on the fixed 200 ms clock"]
+fn calm_reference() {
+    let root = assets().unwrap();
+    let path = model_path().unwrap();
+    for (name, params) in [("before", task_before()), ("after", Params::default())] {
+        let mut rates = Vec::new();
+        for speaker in ARCTIC_REPORT {
+            let s = replay(
+                &reading(&root, speaker, READING_SECONDS),
+                Some(&path),
+                params,
+                &Tune::default(),
+                NORMAL_COST,
+            );
+            eprintln!(
+                "CALM {name} {speaker} cost_ms=200: changes_per_minute={:.3} sad_per_minute={:.3}",
+                s.per_minute(),
+                s.sad_entries as f64 / (s.seconds / 60.)
+            );
+            rates.push(s.per_minute());
+        }
+        if name == "after" {
+            assert!(rates.iter().all(|r| *r <= MOOD_CHANGES_MAX_SPEAKER));
+            assert!(rates.iter().sum::<f64>() / rates.len() as f64 <= MOOD_CHANGES_MAX_MEAN);
+        }
+    }
+}
+
+#[test]
+#[ignore = "reference timeline for the temporary joined WAV consumer check"]
+fn consumer_reference() {
+    let root = assets().unwrap();
+    let path = model_path().unwrap();
+    let streams = acted_streams(&root, false);
+    let sources = &streams[1];
+    let mut audio = Vec::new();
+    for emotional in 1..4 {
+        audio.extend(repeat_audio(&sources[0], 40));
+        audio.extend(repeat_audio(&sources[emotional], 8));
+    }
+    audio.extend(vec![0.; 12 * 16000]);
+    let (e, fault) = Emotion::new(Some(&path));
+    assert_eq!(fault, None);
+    let mut e = e.simulated(NORMAL_COST);
+    let mut last = Mood::Neutral;
+    for b in blocks(&audio) {
+        let o = e.process(&b, gate(&b)).unwrap();
+        if o.mood != last {
+            eprintln!(
+                "JOINED reference seconds={:.3} mood={:?}",
+                (b.start + 256) as f64 / 16000.,
+                o.mood
+            );
+            last = o.mood;
+        }
+    }
+}
+
 #[derive(Default)]
 struct Detection {
     total: usize,
@@ -54,8 +135,9 @@ impl Detection {
             (self.delays[(n - 1) / 2] + self.delays[n / 2]) / 2.
         };
         format!(
-            "hits={} trials={} rate={:.3} median_seconds={median:.3} already_active={}",
+            "hits={} within_4s={} trials={} rate={:.3} median_seconds={median:.3} already_active={}",
             self.delays.len(),
+            self.delays.iter().filter(|d| **d <= 4.).count(),
             self.total,
             self.delays.len() as f64 / self.total.max(1) as f64,
             self.already_active
@@ -72,7 +154,7 @@ fn streaming_response() {
     let tuning = std::env::var_os("MOPE_VOICE_TUNE_ONLY").is_some();
     let streams = acted_streams(&root, tuning);
     assert!(!streams.is_empty());
-    for (name, params) in [("before", previous_params()), ("after", Params::default())] {
+    for (name, params) in [("before", task_before()), ("after", Params::default())] {
         if std::env::var("MOPE_VOICE_VARIANT").is_ok_and(|v| !name.contains(&v)) {
             continue;
         }
@@ -81,7 +163,7 @@ fn streaming_response() {
             let (e, fault) = Emotion::new(Some(&path));
             assert_eq!(fault, None);
             let mut e = e.simulated(cost);
-            for sources in &streams {
+            for (speaker, sources) in streams.iter().enumerate() {
                 for emotional in 1..4 {
                     for (sustained, target_seconds) in [(0, 8), (1, 68)] {
                         e = Emotion {
@@ -99,12 +181,43 @@ fn streaming_response() {
                         let mut prior = Mood::Neutral;
                         let mut already_active = false;
                         for b in blocks(&audio) {
+                            let runs = e.runs;
+                            let prior_smooth = e.rules.smooth;
+                            let last_run = e.last_run;
                             if b.start == (onset * 16000) as u64 && class(prior) == emotional {
                                 delay = Some(0.);
                                 already_active = true;
                             }
                             let o = e.process(&b, gate(&b)).unwrap();
                             let seconds = (b.start + 256) as f64 / 16000.;
+                            if tuning
+                                && std::env::var_os("MOPE_VOICE_DIAG").is_some()
+                                && e.runs != runs
+                                && seconds >= onset as f64
+                                && seconds <= onset as f64 + 4.
+                            {
+                                let z = e.rules.smooth.unwrap_or([0.; 8]);
+                                let p = e.rules.prob.unwrap_or([0.; 5]);
+                                let dt = (b.start + 256
+                                    - last_run.unwrap_or(b.start.saturating_sub(15744)))
+                                    as f32
+                                    / 16000.;
+                                let alpha = 1. - (-dt / params.smooth_seconds).exp();
+                                let raw = prior_smooth.map_or(z, |prev| {
+                                    std::array::from_fn(|i| prev[i] + (z[i] - prev[i]) / alpha)
+                                });
+                                eprintln!(
+                                    "DIAG speaker={} emotion={emotional} sustained={sustained} cost={} t={:.3} z={z:.3?} p={p:.3?} arousal={:.3} raw_s={:.3} raw_arousal={:.3} neutral={} mood={:?}",
+                                    speaker + 1,
+                                    cost.as_millis(),
+                                    seconds - onset as f64,
+                                    rules::scores(z, Mode::Model).0,
+                                    raw[4],
+                                    rules::scores(raw, Mode::Model).0,
+                                    rules::neutral_evidence(&p, &params),
+                                    o.mood
+                                );
+                            }
                             if b.start < (onset * 16000) as u64 {
                                 prior = o.mood;
                                 continue;
@@ -122,6 +235,13 @@ fn streaming_response() {
                             r.delays.push(d);
                             r.already_active += usize::from(already_active);
                         }
+                        if std::env::var_os("MOPE_VOICE_DIAG").is_some() {
+                            eprintln!(
+                                "TRIAL {name} tune={tuning} speaker={} emotion={emotional} sustained={sustained} cost={} delay={delay:?}",
+                                speaker + 1,
+                                cost.as_millis()
+                            );
+                        }
                     }
                 }
             }
@@ -136,6 +256,25 @@ fn streaming_response() {
                 }
             }
         }
+    }
+}
+
+/// Rules at the start of the sad task, independent of subsequent default tuning.
+pub(super) fn task_before() -> Params {
+    Params {
+        floor: baseline::FLOORS,
+        p_min: [0.02, 0.05, 0.015, 0., 0.02],
+        basic_run: 3,
+        smooth_seconds: 0.5,
+        model_run: 1,
+        warmup: 2,
+        calm_baseline: true,
+        calm_z: 1.5,
+        learn_windows: 10,
+        expressive_weight: 0.1,
+        neutral_min: Some(0.1),
+        absolute_min: Some([0.06, 0.08]),
+        happy_rescue: false,
     }
 }
 
@@ -169,7 +308,10 @@ fn atypical_start_recovers() {
     let (mut e, fault) = Emotion::new(Some(&path));
     assert_eq!(fault, None);
     let mut failures = Vec::new();
-    for (name, params) in [("before", previous_params()), ("after", Params::default())] {
+    for (name, params) in [("before", task_before()), ("after", Params::default())] {
+        if std::env::var("MOPE_VOICE_VARIANT").is_ok_and(|v| !name.contains(&v)) {
+            continue;
+        }
         let mut results: [[Recovery; 3]; 2] = Default::default();
         for (speaker, sources) in streams.iter().enumerate() {
             for emotional in 1..4 {
