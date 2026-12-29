@@ -13,7 +13,7 @@ voice and mood. It is made for Windows and OBS.
 Atorie is アトリエ, Japanese for workshop. The character is Shu.
 
 Formerly Mope: the first start copies your settings from `%APPDATA%\mope` and leaves that folder as it was,
-so the old version still works. This copy has not been tried on Windows yet.
+so the old version still works. This copy worked on Windows 11 on 2026-12-29.
 
 ![Shu at his desk in the Workshop scene, typing, with a cat, a lantern and a mug](docs/reference/workshop.png)
 
@@ -212,8 +212,12 @@ These steps come from Mac measurements. They are not yet tested on Windows with 
 Tested on Windows 11 with OBS 33.0.3, on 2026-12-28. The full list, with each result, is in the
 [Windows checklist](docs/windows-checklist.md).
 
-The app has been renamed since then, and these results were measured before that. The renamed programs, and
-the copy of your old settings on the first start, are **untested on Windows**.
+The app has been renamed since then, and those results were measured before that. On 2026-12-29 the renamed
+`atorie.exe` was started once on Windows 11 beside real old settings, from the logged-in desktop session: it
+copied the token, microphone choice and look, left the old settings file unchanged, kept the address already
+saved in OBS right, and the overlay page answered; there were no saved presets or saved calibration. Still
+**untested** in the renamed programs: OBS connecting, the panel, a saved calibration or real presets being
+carried over, and tracking and voice.
 
 **Passed:**
 

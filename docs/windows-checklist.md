@@ -5,7 +5,8 @@ result. The OBS checks come from [atorie-v1, unit 3](plans/atorie-v1.md). The vo
 [voice.md, section 8](plans/voice.md), which need a Windows PC.
 
 Results so far are from Windows 11 with OBS 33.0.3, on 2026-12-28. They were measured before the app was
-renamed; program names are written as they are now. The renamed programs are untested on Windows.
+renamed; program names are written as they are now. The first start of the renamed `atorie.exe` was tried on
+Windows 11 on 2026-12-29; the other checks on the renamed programs are untested on Windows.
 
 **Riot games:** do not test tracking, and do not run voice, in Valorant or League of Legends. Whether
 any of that is allowed is the owner's decision, after asking Riot support.
@@ -24,7 +25,14 @@ wscript. That matches real use. OBS draws a Browser source only while its scene 
 
 ## Before anything else: the first start after the rename
 
-**Open. Untested on Windows.** Only the first start copies the old settings, so check it then.
+**Partly, 2026-12-29.** On Windows 11, a script in the logged-in desktop session started `atorie.exe` once
+beside real settings from the old version, then closed it. It copied the token, microphone choice, look and
+presets; there were no saved presets, and no saved calibration. The old settings file was unchanged, the
+address already saved in OBS was still right, and the overlay page answered. Only the first start copies the
+old settings.
+
+**Still open:** OBS connecting to the renamed program, the panel, a saved calibration or real presets being
+carried over, and tracking and voice in the renamed programs.
 
 1. **[PC] Start `atorie.exe` beside the real old settings.** The old settings folder is the one named in the
    README's "Formerly" line. Close the old program. Before the first start of `atorie.exe`, note the token in the
