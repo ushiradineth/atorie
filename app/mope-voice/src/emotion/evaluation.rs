@@ -462,9 +462,11 @@ fn corpus() {
         eprintln!("{name} AFTER report: {report:?}");
         let checks = if name == "acted" {
             vec![
+                // This branch introduced this gate at 45%, for earlier rules. The manager set it
+                // to 33% after the recovery rules lowered coverage. 45% stays the target.
                 (
-                    report.emotional_names >= 0.45,
-                    "acted emotional coverage below 45%",
+                    report.emotional_names >= 0.33,
+                    "acted emotional coverage below the 33% floor",
                 ),
                 (report.precision >= 0.70, "acted named precision below 70%"),
                 (

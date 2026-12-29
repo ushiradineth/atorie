@@ -172,10 +172,13 @@ OVRLipSync (Meta lists it as end of life); uLipSync itself (MIT, but Unity C#: w
 
 **Use both: prosody always, SenseVoiceSmall when its file is present.**
 
-The emo2 revision favours visible emotion sooner: fewer bootstrap windows, faster smoothing,
-one-window clear anger/sadness and a baseline that excludes expressive windows. Inference
-windows, scheduling, CPU budget, laughter and the wire protocol are unchanged. See sections 5
-and 8 for the rules, tuning split and before/after streaming measurements.
+The emo2 revision favours visible emotion sooner: fewer bootstrap windows, faster smoothing and
+one-window clear anger/sadness. After the first 10 windows, expressive windows teach the baseline
+less (weight .1) but are never excluded. Neutral evidence (NEUTRAL at least .1 and the model's
+strongest answer) returns the mood to neutral. The absolute route lets a strongest happy answer
+above .06, or angry above .08, stand in for a rise above the baseline. Inference windows,
+scheduling, CPU budget, laughter and the wire protocol are unchanged. See sections 5 and 8 for the
+rules, tuning split and before/after streaming measurements.
 
 ### Models compared
 | Model | Code / weights licence | Monetised stream? | Size | Notes |
@@ -340,7 +343,7 @@ Otherwise each mood has a condition. `k` is 1 to enter and .5 to stay:
 | sad | S > 1.5 k/s and arousal < -.5 k/s | pS >= .05 k | S - 1.5/s |
 | surprised | U > 1.5 k/s | pU >= .02 k | U - 1.5/s |
 
-The dominant route covers speech that the model names clearly while the z-score barely moves, for
+This absolute route covers speech that the model names clearly while the z-score barely moves, for
 example a speaker who sounded much the same in the earlier windows. Sad has no such route.
 
 The candidate is the passing mood with the largest positive margin among happy, angry, sad and
@@ -575,7 +578,7 @@ No person needed. `cargo test` uses small committed clips; the larger sets run f
 | Laughter clips flagged | >= 70% | 73% (22 of 30 ESC laughing clips, streamed through `laughter_stream`, normal cost); keyboard 0 of 30, mouse 0 of 30, breathing 0 of 30, coughing 1 of 30 |
 | Laughter on speech clips | <= 2% | 0% (CREMA-D and MELD clips, report and tune speakers) |
 | Model on acted clips: balanced accuracy | >= .45 | .495 report speakers, bootstrap included |
-| Model on acted emotional clips: named coverage / named precision | >=45% / >=70% | 36.2% / 88.7%. **Coverage fails** |
+| Model on acted emotional clips: named coverage / named precision | Coverage >= 33%, a regression floor; target 45%. This branch introduced the gate at 45% for earlier rules, and the manager set it to 33% after the recovery rules lowered coverage. Precision >= 70% | 36.2% / 88.7%. Passes; coverage is below the 45% target |
 | Model on acted clips: neutral stays neutral | >= .88 | .980 report speakers |
 | Model on conversational clips | balanced accuracy >= .34; report neutral retention honestly | balanced .353, named precision .432, neutral retained .790; `main` .335 / .459 / .827 |
 | Basic on acted clips: hype on angry or happy clips | >= 20% | 25.4%, bootstrap included |
@@ -600,12 +603,17 @@ Measured 2026-12-29 on arm64 macOS with `tools/voice-eval.sh --full`, with other
 machine. **Before** is the rules on `main`, replayed by the same harness on the same audio and
 clock. **After** is section 5. Report speakers only; nothing was tuned on them in the final run.
 
-**Misses.** The full script fails on one gate, and one emo2 expectation is not met:
+**Accepted and open.** The manager accepted these figures on 2026-12-29. The next emotion task is
+to take them up.
 
-- Acted emotional coverage is 36.2%, below the 45% gate. `main` is at 25.3%. The gate is unchanged.
 - After one minute of happy speech, happy or hype is still shown for 5 of 8 speakers, below the
-  expected 7. `main` is at 2 of 8. Angry meets it at 7 of 8. On a slow PC (500 ms a run) they are 6
-  and 5 of 8.
+  expected 7. `main` is at 2 of 8.
+- After one minute of angry speech, angry is still shown for 7 of 8. `main` is at 0 of 8.
+- On a slow PC (500 ms a run) these are 6 and 5 of 8.
+
+**Coverage gate.** Acted emotional coverage is 36.2%; `main` is at 25.3%. This branch introduced the
+gate at 45% for earlier rules. The manager set it to a regression floor of 33% after the recovery
+rules lowered coverage. 45% stays the target and is not met.
 
 | Clip metric | Before | After |
 |---|---:|---:|

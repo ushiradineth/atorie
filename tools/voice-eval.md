@@ -17,9 +17,12 @@ Local corpus layout (not shipped): `emo/meta.json` and 16 kHz mono 16-bit `emo/<
   per-speaker baselines. It reports before/after using the same denominators, including bootstrap
   decisions as neutral. Emotional coverage is any named mood on an emotional clip, right or wrong;
   precision is correct named emotion divided by all named predictions, including neutral false
-  positives. Happy/hype count as one class. The acted gates are coverage >=45%, precision >=70%,
+  positives. Happy/hype count as one class. The acted gates are coverage >=33%, precision >=70%,
   neutral retention >=88% and balanced accuracy >=.45. MELD balanced accuracy must be >=.34;
   its neutral retention is printed without a gate. Basic gates remain unchanged.
+  This branch introduced the coverage gate at 45% for earlier rules. The manager set it to a
+  regression floor of 33% after the recovery rules lowered coverage (measured: 36.2%). 45% stays the
+  target.
 - `response::streaming_response`: for each eligible report CREMA-D speaker, concatenate about
   40 s of their neutral clips, 8 s of happy, angry or sad clips, then 2 s neutral. Feed contiguous
   16 ms blocks through production `Emotion::process`, using the RMS speech proxy below. A hit is
