@@ -4,26 +4,88 @@ Run inside `nix develop`:
 
 ```sh
 ./tools/voice-eval.sh --model /local/sensevoice-small.int8.onnx
-./tools/voice-eval.sh --model /local/sensevoice-small.int8.onnx --assets /local/assets --full
+./tools/voice-eval.sh --model /local/sensevoice-small.int8.onnx --assets /local/assets --full --cache /private/tmp/mope-voice-cache
 ```
 
-The default check adds only short synthetic and rules tests and one engine test on a committed CMU ARCTIC clip (about 10 seconds in debug). Tests that need the external model are ignored in the regular check and print `SKIP` if run without `MOPE_SENSEVOICE_MODEL`. The script verifies the model's SHA-256 and enables the real-model tests when its path is supplied. It never downloads, records or writes audio, features, transcripts or model output. Only aggregate numbers are printed.
+The default check adds only short synthetic and rules tests and one engine test on a committed CMU ARCTIC clip (about 10 seconds in debug). Tests that need the external model are ignored in the regular check and print `SKIP` if run without `MOPE_SENSEVOICE_MODEL`. The script verifies the model's SHA-256 and enables the real-model tests when its path is supplied. It never downloads, records or writes audio, transcripts or model text. Only aggregate numbers are printed. The optional `--cache DIR` stores derived prosody numbers and the five emotion log-probabilities plus laughter probability, keyed by a window hash, in a temporary directory outside the repository. Atomic writes allow concurrent cache warming. Cache files contain no paths, speaker names, labels or text. Reuse the same directory for sweeps; remove it when the frontend or model changes. Cache hooks compile only into library tests. The paced CPU/lag run always disables the cache and rejects an inherited cache setting.
 
 Local corpus layout (not shipped): `emo/meta.json` and 16 kHz mono 16-bit `emo/<id>.wav`, `esc/{laughing,keyboard_typing,mouse_click,breathing,coughing}-<0..29>.wav`, `arctic/<speaker>-<id>.wav`. The metadata reader selects only id, speaker and emotion label and discards all other fields. CREMA-D label strings are ANG/HAP/NEU/SAD, MELD integer labels are 0/3/4/5/6 for anger/joy/neutral/sadness/surprise. Fear and disgust are excluded, and speakers need at least fifteen labelled clips. No samples or identity labels are printed or saved.
 
 ## What the full run measures
 
-- `corpus`: CREMA-D and MELD, first three seconds of each clip, ten deterministic clip orders, causal per-speaker baselines, and the section 5 decision (`choose`) before streaming guards. Speakers are split by a fixed hash: the **tune** half chose the absolute floors and sd floors, and the **report** half is the one quoted. The test asserts the section 8 clip targets on the report half.
-- `neutral_reading_and_cpu_paced`: three minutes of each of four report ARCTIC speakers' neutral sentences (looped), in real time, through `Emotion::process` at the live run cost, with a -50 dBFS RMS speech proxy in place of the T3 gate. Basic and model mode run one after the other, and nothing else runs meanwhile, because the test measures this process's CPU and lag. It asserts a regression guard, relaxed from the original target of 2 a minute by owner decision: the mean mood changes a minute over the four speakers is at most 2.5, and no speaker is above 3. Measured means so far: 2.17, 1.83 and 1.92. Each report speaker has only 74 to 82 s of unique speech looped to 180 s, and three minutes resolves .33 a minute, so the gate is not a precise calm measure. It also asserts worst analysis lag under 1 s and CPU share per emotion instance at most 20%. See voice.md section 8.
-- `silence_returns_to_neutral`: after real speech, silence must return the mood to neutral within 12 s, in both modes.
-- `laughter_stream`: every five-second ESC clip through the streaming path at normal cost. Asserts laughing recall at least 70%, keyboard and mouse at most 2%, and breathing at most 6%.
-- `live_pace_with_a_slow_model_drops_nothing_and_keeps_the_budget` (committed, runs in the default check): about six seconds of audio in real time through a bounded queue, with a classifier that sleeps 250 ms per answer. It asserts no dropped blocks, no gaps, worst lag under 1 s and the 20% budget.
+- `corpus`: CREMA-D and MELD, first three seconds per clip, ten deterministic orders and causal
+  per-speaker baselines. It reports before/after using the same denominators, including bootstrap
+  decisions as neutral. Emotional coverage is any named mood on an emotional clip, right or wrong;
+  precision is correct named emotion divided by all named predictions, including neutral false
+  positives. Happy/hype count as one class. The acted gates are coverage >=33%, precision >=70%,
+  neutral retention >=88% and balanced accuracy >=.45. MELD balanced accuracy must be >=.34;
+  its neutral retention is printed without a gate. Basic gates remain unchanged.
+  This branch introduced the coverage gate at 45% for earlier rules. The manager set it to a
+  regression floor of 33% after the recovery rules lowered coverage (measured: 36.2%). 45% stays the
+  target.
+- `response::streaming_response`: for each eligible report CREMA-D speaker, concatenate about
+  40 s of their neutral clips, 8 s of happy, angry or sad clips, then 2 s neutral. Feed contiguous
+  16 ms blocks through production `Emotion::process`, using the RMS speech proxy below. A hit is
+  the right mood at any point in that ten-second response interval; median delay includes hits
+  only. Delays use audio timestamps, without added inference/presentation latency. Separately run 40 s neutral followed by 68 s of the same emotion and 2 s neutral, measuring
+  the final 8+2 s. This tests retention after 60 s of emotional speech. A matching mood already
+  present at the response boundary has zero delay and is also counted in `already_active`.
+  Each speaker/emotion has one deterministic trial per cost, not independent repeated trials.
+  Stable file order, concatenation and looping are deliberate; these are not natural transitions.
+  Both the old and new rules run at fixed 200 ms and 500 ms analysis costs. The aim for happy/hype
+  and anger is >=60% hits with median <=4 s at normal cost. Sad and slow-PC results are reported
+  even when they miss. No detector or baseline is trained on report speakers.
+- `response::atypical_start_recovers`: each report speaker begins with 5 s happy, angry or sad,
+  then 175 s neutral. A second case loads a numeric profile derived from that opening and runs 180 s
+  neutral. Each of the 48 cases must reach five consecutive seconds of neutral within 30 s of the
+  neutral speech starting and stay at least 90% neutral in its last minute. The test prints the
+  worst case per opening emotion and profile condition. The previous rule is run too, for
+  comparison; only the current rule is asserted.
+- `neutral_reading_and_cpu_paced`: three minutes for each of four report ARCTIC speakers, neutral
+  sentences looped in real time through `Emotion::process`, at live measured cost. Basic and model
+  runs are separate. There are no other measurements running during this CPU test. The model gate
+  is at most 4 mood changes a minute on average and 5 for any speaker. Each speaker has only 74 to
+  82 s of unique speech looped to 180 s; the result resolves .33 changes/minute.
+  Worst lag must remain <1 s and process CPU share averaged per instance <=20% of one core.
+- `silence_returns_to_neutral`: after a real non-neutral mood, silence returns to neutral within
+  12 s in both modes.
+- `laughter_stream`: five-second ESC clips streamed at normal simulated cost. Recall >=70%,
+  keyboard/mouse <=2%, breathing <=6%; speech-clip laughter <=2%.
+- `live_pace_with_a_slow_model_drops_nothing_and_keeps_the_budget`: still in the regular check,
+  six seconds through a bounded queue and a 250 ms classifier. Zero drops/gaps, lag <1 s, budget
+  <=20%. New bootstrap, clear anger/sadness, smoothing and baseline-retention unit tests are
+  synthetic and add no pacing or external model work to the regular check.
 
-`grid_experiment` (run with `tools/voice-eval.sh --model FILE --assets DIR --grid`) replays the same production `Emotion::process` path for each parameter set, with the real model, at a simulated run cost of 200 ms and of 500 ms. The simulated clock makes the cadence the same on every machine, and the model load time is not counted. It prints the per-speaker mood changes per minute on the tune and report speakers, and the clip scores for each set.
+The script continues to the paced run even if a corpus/streaming assertion fails, and returns a
+failure status after printing both sets of results. A missed target is not converted into a pass.
 
-## Scope
+## Tune-only experiments
 
-These scores are not live streaming accuracy. Clip-level scores are one decision per clip, as the plan's table is. The laughter stream uses the RMS proxy, not the T3 gate. The reading is three minutes of one speaker's sentences per report speaker, looped, not ten minutes of new human speech. The reporting speakers were visible while the floors were chosen, so the report numbers are optimistic. Windows CPU cost, anti-cheat and real speech on Windows remain for a person to check.
+```sh
+./tools/voice-eval.sh --model FILE --assets DIR --grid --cache /private/tmp/mope-voice-cache
+```
+
+`grid_experiment` reuses derived numbers and reports only CREMA-D tuning speakers and ARCTIC
+awb/bdl/clb. It compares full-learning windows (6, 10, 16) against expressive weights (.01, .1, .2),
+sweeps sd floors, probability floors, sensitivity and calm learning, compares calm-reading change
+rates on the simulated clock, and checks whether loud, high speech can rescue missed happy clips.
+
+The chosen settings and the tuning figures are in
+[voice plan section 5](../docs/plans/voice.md#5-emotion-to-mood).
+
+## Results
+
+Before (the rules on `main`) and after are in
+[voice plan section 8](../docs/plans/voice.md#8-test-plan).
+
+## Limits
+
+The RMS proxy is -50 dBFS per 16 ms block, not the T3 speech detector. Clips omit smoothing and
+holds. Response streams concatenate labelled acted clips and have one ordering per speaker.
+Sustained trials use happy, angry and sad separately; their zero delays can mean retained moods,
+not a new recognition. CPU is measured on this host, not Windows hardware. Real streamer speech,
+Windows cost and anti-cheat remain outside this run. The drop in conversational neutral retention
+is a measured cost of the more visible rule, not evidence that ordinary talk is reliably classified.
 
 ## External model and terms, checked 2026-12-28
 

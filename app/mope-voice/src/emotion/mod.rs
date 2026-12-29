@@ -242,6 +242,7 @@ impl Processor for Emotion {
         if !self.priority {
             self.priority = budget::lower_priority();
         }
+        let params = self.params.for_mode(self.mode());
         let end = block.start + 256;
         if self.end.is_none() {
             // A model load delays the first analysis; it never stalls the stream.
@@ -285,13 +286,13 @@ impl Processor for Emotion {
                 laughter = laugh;
                 if let Some(x) = x {
                     let since = end - self.last_run.unwrap_or(end.saturating_sub(16000));
-                    if let Some(z) = self.baseline.z(x, &self.params.floor) {
+                    if let Some(z) = self.baseline.z(x, &params.floor, params.warmup) {
                         let p = [x[3], x[4], x[5], x[6], x[7]].map(f32::exp);
-                        self.rules.update(z, p, since as f32 / 16000.);
+                        self.rules.update(z, p, since as f32 / 16000., &params);
                         fresh = true;
                     }
                     self.baseline
-                        .push(x, self.speech_since_update as f64 / 16000.);
+                        .observe(x, self.speech_since_update as f64 / 16000., &params);
                     self.speech_since_update = 0;
                 } else {
                     self.rules.break_sequence();
@@ -309,7 +310,7 @@ impl Processor for Emotion {
             (end.saturating_sub(self.last_speech)) as f32 / 16000.,
             self.mode(),
             &self.tune,
-            &self.params,
+            &params,
             fresh,
             laughter,
             self.period,

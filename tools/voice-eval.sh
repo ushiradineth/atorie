@@ -5,6 +5,8 @@ model=""
 assets=""
 full=0
 grid=0
+cache=""
+result=0
 model_tests=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -12,7 +14,8 @@ while [ "$#" -gt 0 ]; do
     --assets) assets="$2"; shift 2 ;;
     --full) full=1; shift ;;
     --grid) grid=1; shift ;;
-    *) printf 'Usage: voice-eval.sh [--model FILE] [--assets DIR] [--full] [--grid]\n' >&2; exit 2 ;;
+    --cache) cache="$2"; shift 2 ;;
+    *) printf 'Usage: voice-eval.sh [--model FILE] [--assets DIR] [--full] [--grid] [--cache DIR]\n' >&2; exit 2 ;;
   esac
 done
 if [ -n "$model" ]; then
@@ -37,6 +40,9 @@ if [ -n "$assets" ]; then
     export MOPE_SILERO_MODEL="$MOPE_VOICE_ASSETS/silero/silero_vad.onnx"
   fi
 fi
+if [ -n "$cache" ]; then
+  export MOPE_VOICE_CACHE="$cache"
+fi
 cd "$root"
 cargo test --manifest-path app/Cargo.toml --release --locked -p mope-voice --lib emotion::tests -- --nocapture --test-threads=1 "${model_tests[@]}"
 cargo test --manifest-path app/Cargo.toml --release --locked -p mope-voice --test emotion -- --nocapture --test-threads=1
@@ -46,8 +52,12 @@ if [ "$full" -eq 1 ]; then
     exit 2
   fi
   # The paced reading measures CPU and lag, so it runs alone, after the others.
-  cargo test --manifest-path app/Cargo.toml --release --locked -p mope-voice --lib emotion::evaluation -- --ignored --nocapture --test-threads=1 --skip grid_experiment --skip neutral_reading_and_cpu_paced
-  cargo test --manifest-path app/Cargo.toml --release --locked -p mope-voice --lib emotion::evaluation::neutral_reading_and_cpu_paced -- --ignored --nocapture --test-threads=1
+  if ! cargo test --manifest-path app/Cargo.toml --release --locked -p mope-voice --lib emotion::evaluation -- --ignored --nocapture --test-threads=1 --skip grid_experiment --skip neutral_reading_and_cpu_paced; then
+    result=1
+  fi
+  if ! env -u MOPE_VOICE_CACHE cargo test --manifest-path app/Cargo.toml --release --locked -p mope-voice --lib emotion::evaluation::neutral_reading_and_cpu_paced -- --ignored --nocapture --test-threads=1; then
+    result=1
+  fi
 fi
 if [ "$grid" -eq 1 ]; then
   if [ -z "$assets" ] || [ -z "$model" ]; then
@@ -56,3 +66,5 @@ if [ "$grid" -eq 1 ]; then
   fi
   cargo test --manifest-path app/Cargo.toml --release --locked -p mope-voice --lib emotion::evaluation::grid_experiment -- --ignored --nocapture --test-threads=1
 fi
+
+exit "$result"

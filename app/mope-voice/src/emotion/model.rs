@@ -4,6 +4,7 @@ use rten_tensor::{NdTensor, TensorView, prelude::*};
 use std::{io::Read, path::Path, sync::Arc};
 
 #[derive(Clone, Copy, Debug)]
+#[cfg_attr(test, derive(serde::Serialize, serde::Deserialize))]
 pub(super) struct Tags {
     pub log_emotion: [f32; 5],
     pub laughter: f32,
@@ -96,6 +97,17 @@ impl SenseVoice {
 }
 impl Classifier for SenseVoice {
     fn predict(&mut self, samples: &[f32]) -> Result<Tags, ()> {
+        #[cfg(test)]
+        if let Some(result) =
+            super::evaluation::cached_numbers("", samples, || self.predict_uncached(samples))
+        {
+            return result;
+        }
+        self.predict_uncached(samples)
+    }
+}
+impl SenseVoice {
+    fn predict_uncached(&mut self, samples: &[f32]) -> Result<Tags, ()> {
         let features = self.frontend.extract(samples, &self.neg_mean, &self.inv_sd);
         let n = features.len() / 560;
         if n == 0 {

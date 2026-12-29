@@ -10,18 +10,60 @@ pub(super) struct Params {
     pub p_min: [f32; 5],
     /// Consecutive windows basic hype needs.
     pub basic_run: u8,
+    /// Time constant of the z-score and probability smoothing.
+    pub smooth_seconds: f32,
+    /// Consecutive windows anger and sadness need in model mode.
+    pub model_run: u8,
+    /// Earlier usable windows needed before the first decision.
+    pub warmup: usize,
+    /// Whether expressive windows teach the baseline less than ordinary ones.
+    pub calm_baseline: bool,
+    /// Baseline sds above which a window counts as expressive.
+    pub calm_z: f32,
+    /// Observations, including a saved profile's, learnt at full weight whatever they sound like.
+    pub learn_windows: usize,
+    /// Observation weight of an expressive window after that. Ordinary windows weigh 1.
+    pub expressive_weight: f64,
+    /// Floor on N above which, as the strongest answer, the mood is neutral. None is off.
+    pub neutral_min: Option<f32>,
+    /// Floors on H and A above which, as the strongest answer, the baseline score is not needed.
+    pub absolute_min: Option<[f32; 2]>,
 }
 impl Default for Params {
     fn default() -> Self {
         Self {
             floor: FLOORS,
-            p_min: [0.04, 0.1, 0.03, 0., 0.04],
+            p_min: [0.02, 0.05, 0.015, 0., 0.02],
             basic_run: 3,
+            smooth_seconds: 0.5,
+            model_run: 1,
+            warmup: 2,
+            calm_baseline: true,
+            calm_z: 1.5,
+            learn_windows: 10,
+            expressive_weight: 0.1,
+            neutral_min: Some(0.1),
+            absolute_min: Some([0.06, 0.08]),
         }
     }
 }
 
-/// Two-window guards that hold for the current window.
+impl Params {
+    pub fn for_mode(self, mode: Mode) -> Self {
+        if mode == Mode::Basic {
+            Self {
+                warmup: 5,
+                smooth_seconds: 1.5,
+                calm_baseline: false,
+                ..self
+            }
+        } else {
+            self
+        }
+    }
+}
+
+/// Consecutive-window and surprise readiness for the current window.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Ready {
     pub angry: bool,
@@ -61,9 +103,9 @@ impl Default for Rules {
 }
 impl Rules {
     /// Folds in an analysed window. `seconds` is the audio time since the previous one, so the
-    /// 1.5 s time constant holds whatever the cadence.
-    pub fn update(&mut self, z: [f32; 8], p: [f32; 5], seconds: f32) {
-        let alpha = 1. - (-seconds.max(0.) / 1.5).exp();
+    /// configured time constant holds whatever the cadence.
+    pub fn update(&mut self, z: [f32; 8], p: [f32; 5], seconds: f32, params: &Params) {
+        let alpha = 1. - (-seconds.max(0.) / params.smooth_seconds).exp();
         let s = self.smooth.get_or_insert(z);
         for (s, z) in s.iter_mut().zip(z) {
             *s += alpha * (z - *s);
@@ -122,7 +164,12 @@ impl Rules {
                 self.surprise_armed = true;
             }
         }
-        if self.smooth.is_none() || silence >= 10. || tune.mood == 0 {
+        // Neutral evidence, like silence, ends a mood even during its hold.
+        if self.smooth.is_none()
+            || silence >= 10.
+            || tune.mood == 0
+            || (mode == Mode::Model && neutral_evidence(&pr, params))
+        {
             self.output.mood = Mood::Neutral;
             if silence >= 10. {
                 self.smooth = None;
@@ -131,8 +178,8 @@ impl Rules {
             }
         } else {
             let ready = Ready {
-                angry: self.angry >= 2,
-                sad: self.sad >= 2,
+                angry: self.angry >= params.model_run,
+                sad: self.sad >= params.model_run,
                 surprise: self.surprise_armed,
                 basic: self.basic >= params.basic_run,
             };
@@ -147,8 +194,8 @@ impl Rules {
             let leave = !passes(current, z, arousal, s, 0.5, mode, &pr, params);
             let rival = candidate != Mood::Neutral
                 && candidate != current
-                && margin(candidate, z, arousal, s, mode)
-                    > margin(current, z, arousal, s, mode) + 0.4;
+                && margin(candidate, z, arousal, s, mode, &pr, params)
+                    > margin(current, z, arousal, s, mode, &pr, params) + 0.4;
             let next = if expired_surprise || !enabled {
                 Mood::Neutral
             } else if current == Mood::Neutral || interrupt || (!held && rival) {
@@ -172,6 +219,16 @@ impl Rules {
         }
         if periodic || new_window || previous_mood != self.output.mood {
             self.output.level = intensity(self.output.mood, z, arousal, s, silence, mode);
+            // A dominant answer can name a mood the baseline score barely moved for. Show it too.
+            if mode == Mode::Model
+                && let Some(ratio) = dominance(self.output.mood, &pr, params)
+            {
+                let mut shown = (ratio - 0.5).clamp(0., 1.);
+                if self.output.mood == Mood::Hype {
+                    shown = shown.min(part(arousal, 0.8, s));
+                }
+                self.output.level = self.output.level.max(shown * fade(silence));
+            }
         }
         self.output.clone()
     }
@@ -204,6 +261,9 @@ pub(super) fn choose(
             Mood::Neutral
         };
     }
+    if neutral_evidence(pr, params) {
+        return Mood::Neutral;
+    }
     let mut candidate = Mood::Neutral;
     let mut best = 0.;
     for (m, guard) in [
@@ -214,7 +274,7 @@ pub(super) fn choose(
     ] {
         let enabled = allowed(m, tune)
             || (m == Mood::Happy && allowed(Mood::Hype, tune) && arousal > 0.8 / tune.sense);
-        let margin = margin(m, z, arousal, tune.sense, mode);
+        let margin = margin(m, z, arousal, tune.sense, mode, pr, params);
         if guard
             && enabled
             && passes(m, z, arousal, tune.sense, 1., mode, pr, params)
@@ -229,6 +289,26 @@ pub(super) fn choose(
     } else {
         candidate
     }
+}
+/// Whether H, S, A, N or U at `i` is above each of the other four.
+fn strongest(pr: &[f32; 5], i: usize) -> bool {
+    pr.iter().enumerate().all(|(j, p)| j == i || *p < pr[i])
+}
+pub(super) fn neutral_evidence(pr: &[f32; 5], params: &Params) -> bool {
+    params
+        .neutral_min
+        .is_some_and(|floor| pr[3] >= floor && strongest(pr, 3))
+}
+/// Happy or angry probability over its absolute floor, when it is the model's strongest answer.
+/// Sensitivity does not move this floor.
+fn dominance(m: Mood, pr: &[f32; 5], params: &Params) -> Option<f32> {
+    let [happy, angry] = params.absolute_min?;
+    let (i, floor) = match m {
+        Mood::Happy | Mood::Hype => (0, happy),
+        Mood::Angry => (2, angry),
+        _ => return None,
+    };
+    strongest(pr, i).then(|| pr[i] / floor)
 }
 pub(super) fn scores(z: [f32; 8], mode: Mode) -> (f32, f32) {
     let p = (0.5 * z[0] + z[1] + z[2]) / 2.5;
@@ -277,19 +357,20 @@ fn passes(
     pr: &[f32; 5],
     params: &Params,
 ) -> bool {
+    let dominant = dominance(m, pr, params).is_some_and(|ratio| ratio > k);
     let relative = match m {
         Mood::Neutral => false,
-        Mood::Happy => z[3] > k / s,
+        Mood::Happy => z[3] > k / s || dominant,
         Mood::Hype if mode == Mode::Basic => a > k / s,
-        Mood::Hype => z[3] > k / s && a > 0.8 * k / s,
-        Mood::Angry => z[5] > 1.2 * k / s && a > 0.5 * k / s,
+        Mood::Hype => (z[3] > k / s || dominant) && a > 0.8 * k / s,
+        Mood::Angry => (z[5] > 1.2 * k / s || dominant) && a > 0.5 * k / s,
         Mood::Sad => z[4] > 1.5 * k / s && a < -0.5 * k / s,
         Mood::Surprised => z[7] > 1.5 * k / s,
     };
     relative && plausible(m, pr, k, mode, params)
 }
-fn margin(m: Mood, z: [f32; 8], a: f32, s: f32, mode: Mode) -> f32 {
-    match m {
+fn margin(m: Mood, z: [f32; 8], a: f32, s: f32, mode: Mode, pr: &[f32; 5], params: &Params) -> f32 {
+    let relative = match m {
         Mood::Neutral => 0.,
         Mood::Happy => z[3] - 1. / s,
         Mood::Hype if mode == Mode::Basic => a - 1. / s,
@@ -297,25 +378,34 @@ fn margin(m: Mood, z: [f32; 8], a: f32, s: f32, mode: Mode) -> f32 {
         Mood::Angry => z[5] - 1.2 / s,
         Mood::Sad => z[4] - 1.5 / s,
         Mood::Surprised => z[7] - 1.5 / s,
+    };
+    match dominance(m, pr, params) {
+        Some(ratio) if mode == Mode::Model => relative.max(ratio.ln()),
+        _ => relative,
     }
 }
+/// Level of one score against its threshold `e`: 0 at half of it, 1 at one and a half.
+fn part(x: f32, e: f32, s: f32) -> f32 {
+    ((x - e / s / 2.) / (e / s)).clamp(0., 1.)
+}
 pub(super) fn intensity(m: Mood, z: [f32; 8], a: f32, s: f32, silence: f32, mode: Mode) -> f32 {
-    let part = |x: f32, e: f32| ((x - e / s / 2.) / (e / s)).clamp(0., 1.);
-    let fade = if silence >= 10. {
+    let level = match m {
+        Mood::Neutral => 0.,
+        Mood::Happy => part(z[3], 1., s),
+        Mood::Hype if mode == Mode::Basic => part(a, 1., s),
+        Mood::Hype => part(z[3], 1., s).min(part(a, 0.8, s)),
+        Mood::Angry => part(z[5], 1.2, s),
+        Mood::Sad => part(z[4], 1.5, s),
+        Mood::Surprised => part(z[7], 1.5, s),
+    };
+    level * fade(silence)
+}
+fn fade(silence: f32) -> f32 {
+    if silence >= 10. {
         0.
     } else if silence <= 3. {
         1.
     } else {
         (-(silence - 3.) / 4.).exp()
-    };
-    let level = match m {
-        Mood::Neutral => 0.,
-        Mood::Happy => part(z[3], 1.),
-        Mood::Hype if mode == Mode::Basic => part(a, 1.),
-        Mood::Hype => part(z[3], 1.).min(part(a, 0.8)),
-        Mood::Angry => part(z[5], 1.2),
-        Mood::Sad => part(z[4], 1.5),
-        Mood::Surprised => part(z[7], 1.5),
-    };
-    level * fade
+    }
 }
