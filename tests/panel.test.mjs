@@ -1,7 +1,7 @@
 // Browser checks for the settings panel's voice section, against tools/mock-server.mjs.
 // Needs a Chrome-family browser: run inside `nix develop` (it sets CHROME), or set CHROME yourself.
 // Never opens a microphone: the mock fakes all audio.
-// Set MOPE_PANEL_SHOT=1 to rewrite docs/reference/panel-voice.png.
+// Set ATORIE_PANEL_SHOT=1 to rewrite docs/reference/panel-voice.png.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -73,7 +73,7 @@ async function startMock(env = {}) {
 
 async function launchChrome() {
   if (!chromePath || !existsSync(chromePath)) throw new Error('no Chrome-family browser: run inside nix develop (it sets CHROME), or set CHROME');
-  const profile = await mkdtemp(path.join(os.tmpdir(), 'mope-panel-test-'));
+  const profile = await mkdtemp(path.join(os.tmpdir(), 'atorie-panel-test-'));
   const chrome = spawn(chromePath, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
     '--hide-scrollbars', '--force-device-scale-factor=1', '--disable-gpu', '--no-first-run', '--no-default-browser-check', 'about:blank'], { stdio: 'ignore' });
   const exited = new Promise(resolve => chrome.on('exit', resolve));
@@ -368,7 +368,7 @@ describe('panel voice section', { concurrency: false }, () => {
       no_mic: 'No microphone was found',
       lost: 'stopped or was unplugged',
       busy: 'exclusive mode',
-      denied: 'Windows will not give Mope the microphone',
+      denied: 'Windows will not give Atorie the microphone',
       silent: 'no sound comes in',
       model_bad: 'could not be read',
     };
@@ -417,7 +417,7 @@ describe('panel voice section', { concurrency: false }, () => {
     await until('basic mode shown', `${text('voice-state')}.includes('basic mode')`);
     await until('emotion file hint shown', `document.getElementById('voice-mode').hidden === false`);
     const hint = await page.evaluate(`document.getElementById('voice-mode').textContent`);
-    assert.ok(hint.includes('sensevoice-small.int8.onnx') && hint.includes('mope-voice.exe') && hint.includes('README.txt'), hint);
+    assert.ok(hint.includes('sensevoice-small.int8.onnx') && hint.includes('atorie-voice.exe') && hint.includes('README.txt'), hint);
     assert.equal(hint.includes('pack'), false, 'the hint must not mention a voice pack');
     await openFold('tuning');
     assert.equal(await page.evaluate(`document.getElementById('allow-happy').disabled`), true);
@@ -455,7 +455,7 @@ describe('panel voice section', { concurrency: false }, () => {
     await until('demo laughs', `${text('now-mood')}.includes('laughing')`, 6000);
     await until('demo shows a mood', `${text('now-mood')}.startsWith('Happy')`, 4000);
     await until('meter reads', `${text('meter-db')}.includes('dB')`);
-    if (process.env.MOPE_PANEL_SHOT) {
+    if (process.env.ATORIE_PANEL_SHOT) {
       await closeFold('tuning');
       await closeFold('calibration');
       await page.evaluate('window.scrollTo(0, 0)');

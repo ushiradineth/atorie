@@ -1,14 +1,16 @@
-# Mope
+# Atorie
 
-Mope is a cartoon character for live streams. He sits in your OBS scene as a see-through overlay, and you
-change him from a panel inside OBS. He can:
+Atorie (アトリエ, workshop) puts Shu, a cartoon character, on your live stream. Shu sits in your OBS scene as a
+see-through overlay, and you change him from a panel inside OBS. He can:
 
 - copy your keyboard and mouse while you play, if you turn tracking on,
 - open and close his mouth when you talk, if you turn voice on,
 - change his mood from your voice, if you add the optional emotion file.
 
-Mope is for Windows and OBS. The games it was built around are Minecraft, Valorant and League of Legends,
+Atorie is for Windows and OBS. The games it was built around are Minecraft, Valorant and League of Legends,
 but read "Games and anti-cheat" below before you use it in a Riot game.
+
+Formerly Mope: the first start copies your settings from `%APPDATA%\mope` and leaves that folder as it was, so the old version still works.
 
 The voice design is described in [docs/plans/voice.md](docs/plans/voice.md).
 
@@ -16,40 +18,40 @@ The voice design is described in [docs/plans/voice.md](docs/plans/voice.md).
 
 ### What you get
 
-`mope-windows.zip` holds three programs and a short guide:
+`atorie-windows.zip` holds three programs and a short guide:
 
 | File | What it does |
 |---|---|
-| `mope.exe` | The server. Shows the character, the panel and the export. Keep it running while you stream. |
-| `mope-input.exe` | Keyboard and mouse tracking. Runs only while a tracking switch is on. |
-| `mope-voice.exe` | Microphone and mouth. Runs only while Voice is on. |
+| `atorie.exe` | The server. Shows the character, the panel and the export. Keep it running while you stream. |
+| `atorie-input.exe` | Keyboard and mouse tracking. Runs only while a tracking switch is on. |
+| `atorie-voice.exe` | Microphone and mouth. Runs only while Voice is on. |
 | `README.txt` | The short OBS guide. Read it first. |
 | `licences/` | Licences and attributions for everything inside. |
 
 ### Quick start in OBS
 
-1. Unzip the folder anywhere, for example Documents. Double-click `mope.exe`.
-2. A black window opens and prints two lines. Keep it open. Closing it stops Mope.
+1. Unzip the folder anywhere, for example Documents. Double-click `atorie.exe`.
+2. A black window opens and prints two lines. Keep it open. Closing it stops Atorie.
 3. **Overlay.** In OBS, add a Browser source. Paste the address from the `Overlay (OBS Browser Source):` line.
    Set the width to 1920 and the height to 1080. Leave the custom CSS empty.
-4. **Panel.** In OBS, go to View > Docks > Custom Browser Docks, name it Mope, and paste the address from the
+4. **Panel.** In OBS, go to View > Docks > Custom Browser Docks, name it Atorie, and paste the address from the
    `Panel (OBS Custom Browser Dock):` line. The panel works at a narrow width.
 5. Use the panel to change his outfit, mood, scene, colours and props.
 
 Two panel buttons help here. **Copy OBS URL** copies the overlay address, so you can paste it into OBS
 yourself. **Export file** saves one HTML file. Add it in OBS as a Browser source and tick **Local file**. The
-export runs with Mope closed. It has no voice and no keyboard or mouse.
+export runs with Atorie closed. It has no voice and no keyboard or mouse.
 
-If Mope says port 4747 is in use, another program has it. Close that program, or start Mope from a command
-prompt with `mope.exe --port 4748` and use the addresses it prints.
+If Atorie says port 4747 is in use, another program has it. Close that program, or start Atorie from a command
+prompt with `atorie.exe --port 4748` and use the addresses it prints.
 
 ### Keyboard and mouse tracking
 
-Tracking is off every time Mope starts. Turn on **Keyboard** or **Mouse** in the panel's Tracking section to
-start `mope-input.exe`. Turning both off stops it. The stop shortcut is **Ctrl+Alt+F9**. If another program
+Tracking is off every time Atorie starts. Turn on **Keyboard** or **Mouse** in the panel's Tracking section to
+start `atorie-input.exe`. Turning both off stops it. The stop shortcut is **Ctrl+Alt+F9**. If another program
 already uses that shortcut, the panel says so.
 
-Only which key group is pressed leaves the tracking program, as one of a fixed set of block numbers. Mope
+Only which key group is pressed leaves the tracking program, as one of a fixed set of block numbers. Atorie
 never records or sends the keys themselves.
 
 ### If he lags in OBS
@@ -94,19 +96,19 @@ These fixes are measured on a Mac. They are not yet tested on Windows with OBS b
    to begin, **Cancel** to stop, and **Reset calibration** to go back to the standard setting.
 5. Windows must allow desktop apps to use the microphone (Settings > Privacy & security > Microphone).
 
-Voice is off every time Mope starts. Turning it off stops `mope-voice.exe`, so nothing is listening.
+Voice is off every time Atorie starts. Turning it off stops `atorie-voice.exe`, so nothing is listening.
 
 ### Mood from voice (optional emotion file)
 
 Mouth movement works without anything else. Mood from voice needs one more file, the emotion model.
-Mope does not download it for you.
+Atorie does not download it for you.
 
 1. Download `model.int8.onnx` (about 239 MB) from
    https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/model.int8.onnx
 2. Check it. Its SHA-256 must be `c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51`.
    In PowerShell: `Get-FileHash .\model.int8.onnx -Algorithm SHA256`
-3. Rename it to `sensevoice-small.int8.onnx` and put it next to `mope-voice.exe`. In the zip, that is the
-   same folder as `mope.exe`. Then turn Voice off and on in the panel.
+3. Rename it to `sensevoice-small.int8.onnx` and put it next to `atorie-voice.exe`. In the zip, that is the
+   same folder as `atorie.exe`. Then turn Voice off and on in the panel.
 
 Without the file, voice still moves his mouth. His mood changes only between calm and excited. Memory and CPU
 depend on the file. On Windows 11, with the file, the voice program peaks at about 509 MB of memory and uses
@@ -142,10 +144,10 @@ So treat mood from voice as a hint for obvious, strong emotion, not as a reading
 
 ### Privacy
 
-- Mope does not record, store, log or send audio, speech, transcripts or key presses.
+- Atorie does not record, store, log or send audio, speech, transcripts or key presses.
 - Only numbers leave the voice program: how open the mouth is, the mood and how strong it is, and the level.
 - Mic names are shown only in the panel. They are never sent to the overlay or to exports.
-- Settings are kept in `%APPDATA%\mope`: your token, presets, mic choice and the calibration numbers.
+- Settings are kept in `%APPDATA%\atorie`: your token, presets, mic choice and the calibration numbers.
   Calibration stores numbers only.
 - The server listens on this PC only (127.0.0.1), and it checks a token and the page's origin on every
   connection.
@@ -154,12 +156,12 @@ So treat mood from voice as a hint for obvious, strong emotion, not as a reading
 ### Games and anti-cheat
 
 Riot Games (Valorant, League of Legends) run the Vanguard anti-cheat. Riot publishes no list of approved
-programs, and no statement approving a keyboard and mouse listener like Mope's was found. So no mode of Mope
-is guaranteed in those games. For Valorant and League, use the **exported file** with Mope closed. Never write
-or say that Mope is "Vanguard safe". Test tracking with Minecraft first. Any Riot game is the streamer's own
+programs, and no statement approving a keyboard and mouse listener like Atorie's was found. So no mode of Atorie
+is guaranteed in those games. For Valorant and League, use the **exported file** with Atorie closed. Never write
+or say that Atorie is "Vanguard safe". Test tracking with Minecraft first. Any Riot game is the streamer's own
 decision, after asking Riot support.
 
-Games that run as administrator may not send their input to Mope. Mope does not ask for administrator rights,
+Games that run as administrator may not send their input to Atorie. Atorie does not ask for administrator rights,
 so in that case tracking simply sees nothing from that game.
 
 ### Limits
@@ -177,13 +179,17 @@ so in that case tracking simply sees nothing from that game.
 Tested on Windows 11 with OBS 33.0.3, on 2026-12-28. The full list, with each result, is in
 [docs/windows-checklist.md](docs/windows-checklist.md).
 
+The app has been renamed since then, and these results were measured before that. The renamed programs, and the
+copy of your old settings on the first start, are **untested on Windows**. That is the first step in the
+checklist.
+
 **Passed:**
 
 - In OBS, the overlay is see-through, and a source behind it shows through. Scene and colour changes from the panel
   show at once, and the Browser source connects.
-- The exported file shows as a Local File source with Mope closed, and it has no outside links or Google Fonts.
+- The exported file shows as a Local File source with Atorie closed, and it has no outside links or Google Fonts.
 - Tracking: the keyboard-only and mouse-only switches each ignore the other input. Turning both off stops the
-  input program. Ctrl+Alt+F9 stops tracking, and killing `mope.exe` leaves no input program running. When another
+  input program. Ctrl+Alt+F9 stops tracking, and killing `atorie.exe` leaves no input program running. When another
   program holds Ctrl+Alt+F9, the panel reports it.
 - The input program follows real keys and mouse movement: letters reach the block ids, and the mouse moves show.
 - The zip's files match the build, and the three programs have the expected SHA-256.
@@ -202,7 +208,7 @@ speech through a real microphone is still untested.
 - Live speech through the real microphone. This comes first.
 - The panel as an OBS dock, the **Copy OBS URL** button inside OBS, and an OBS restart.
 - Mood: the emotion file in the panel, and a test with a clearly happy or angry voice.
-- Killing `mope.exe` with voice on, and the order of what the panel receives on connect.
+- Killing `atorie.exe` with voice on, and the order of what the panel receives on connect.
 - Unplugging the microphone, changing the default microphone, OBS and Discord sharing it, exclusive mode, and
   blocked microphone access.
 - CPU next to a game, lip sync by eye, and anti-cheat.
@@ -216,9 +222,9 @@ speech through a real microphone is still untested.
 |---|---|
 | `overlay/` | The character page (three.js r128, vendored). `?stream` is OBS mode. |
 | `overlay/panel.html` | The settings panel. |
-| `app/mope` | The server, settings, export. It contains no input code. |
-| `app/mope-input` | Keyboard and mouse listener. The only place input code may exist. |
-| `app/mope-voice` | Microphone, mouth and emotion. The only place microphone code may exist. |
+| `app/atorie` | The server, settings, export. It contains no input code. |
+| `app/atorie-input` | Keyboard and mouse listener. The only place input code may exist. |
+| `app/atorie-voice` | Microphone, mouth and emotion. The only place microphone code may exist. |
 | `tools/` | The mock server, screenshot tool and voice templates script. |
 | `tests/` | JavaScript tests: overlay, panel, character and the end-to-end test. |
 | `scripts/` | `check.sh` (everything) and `package.sh` (the Windows download). |
@@ -230,27 +236,27 @@ speech through a real microphone is still untested.
 Enter the development shell with `nix develop`. It sets up Rust with the Windows target, Node, and a
 Chromium headless browser (`CHROME`).
 
-- Run the server: `cd app && cargo run -p mope`.
+- Run the server: `cd app && cargo run -p atorie`.
 - Work on the overlay with a stand-in for the server: `node tools/mock-server.mjs`, then open the printed URL.
 - Full check: `nix develop -c ./scripts/check.sh`. It runs formatting, Rust tests and clippy, the Windows
   cross-build and the JavaScript tests, including the end-to-end test.
-- End-to-end test alone: `nix develop -c node --test tests/end-to-end.test.mjs`. It builds `mope` and
-  `mope-voice`, feeds `mope-voice` a WAV through a test-only wrapper, drives the real overlay in Chrome, and
+- End-to-end test alone: `nix develop -c node --test tests/end-to-end.test.mjs`. It builds `atorie` and
+  `atorie-voice`, feeds `atorie-voice` a WAV through a test-only wrapper, drives the real overlay in Chrome, and
   checks that the mouth opens in speech, closes in silence and hushes when voice is switched off. It uses a
   temporary settings folder and a free port, and it checks that nothing is left running. It never opens a
   microphone.
-- Windows download: `nix develop -c ./scripts/package.sh` builds `dist/mope-windows.zip`. Before it packages
+- Windows download: `nix develop -c ./scripts/package.sh` builds `dist/atorie-windows.zip`. Before it packages
   anything, it checks the imports of the three programs (see below). To copy the emotion file into
-  `dist/mope/` for your own use, pass its path: `./scripts/package.sh path/to/model.int8.onnx`. It checks the
+  `dist/atorie/` for your own use, pass its path: `./scripts/package.sh path/to/model.int8.onnx`. It checks the
   SHA-256 first. The file never goes into the zip, because it has no licence of our own to redistribute.
 
 ### Import rules
 
 `scripts/package.sh` fails the build if:
 
-- `mope.exe` or `mope-voice.exe` imports any of the six input APIs (`RegisterRawInputDevices`,
+- `atorie.exe` or `atorie-voice.exe` imports any of the six input APIs (`RegisterRawInputDevices`,
   `GetRawInputData`, `SetWindowsHookEx`, `GetAsyncKeyState`, `GetKeyboardState`, `RegisterHotKey`),
-- `mope.exe` or `mope-input.exe` imports an audio API (WASAPI, waveIn/waveOut, DirectSound, Media Foundation
+- `atorie.exe` or `atorie-input.exe` imports an audio API (WASAPI, waveIn/waveOut, DirectSound, Media Foundation
   and their DLLs),
 - any program needs a DLL that is not one of Windows' own, or an import it cannot name, such as a delay-load
   table.

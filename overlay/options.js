@@ -1,6 +1,6 @@
 // Shared option lists for the overlay and the settings panel. Loaded before the page scripts.
-// Colour defaults are the approved look: with no overrides Mope must render exactly as before.
-window.MOPE_OPTIONS = {
+// Colour defaults are the approved look: with no overrides Shu must render exactly as before.
+window.ATORIE_OPTIONS = {
   colors: {
     skin: '#d99f78',
     hair: '#35323f',
@@ -52,7 +52,7 @@ window.MOPE_OPTIONS = {
 };
 
 // Shared by the renderer and plain Node tests. Voice input contains derived numbers only.
-window.MOPE_CHARACTER = {
+window.ATORIE_CHARACTER = {
   moods: ['neutral', 'happy', 'hype', 'angry', 'sad', 'surprised'],
   chooseMood({ manual = 'auto', asleep = false, voice = false, enabled = true,
     mood = 'neutral', level = 0, heat = 0 }) {
@@ -73,7 +73,7 @@ window.MOPE_CHARACTER = {
     const sum = weights.reduce((a, b) => a + b, 0);
     const v = sum > 0 ? weights.map(n => n / sum) : [1, 0, 0, 0, 0];
     const mix = k => v.reduce((n, w, i) => n + w * shapes[i][k], 0);
-    const scale = window.MOPE_CHARACTER.mouthScale(setting), spread = Math.min(1, wide ** .9 * 1.2);
+    const scale = window.ATORIE_CHARACTER.mouthScale(setting), spread = Math.min(1, wide ** .9 * 1.2);
     return { width: (mix(0) - .075) * scale * spread,
       sag: (mix(1) - .075) * Math.min(1, scale) * spread,
       height: mix(2) * scale * open ** .7,

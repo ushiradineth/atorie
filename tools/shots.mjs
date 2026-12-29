@@ -61,12 +61,12 @@ function serve(rootDir = root) {
 
 export async function navigate({ call, evalJs }, url) {
   // readyState alone can still describe the previous document after Page.navigate returns.
-  await evalJs('window.__mopeLeaving = true');
+  await evalJs('window.__atorieLeaving = true');
   const response = await call('Page.navigate', { url });
   if (response.result.errorText) throw new Error(`navigation failed: ${response.result.errorText}`);
   for (let i = 0; i < 200; i++) {
     try {
-      if (await evalJs('!window.__mopeLeaving && document.readyState === "complete" && !!window.buddy')) return;
+      if (await evalJs('!window.__atorieLeaving && document.readyState === "complete" && !!window.buddy')) return;
     } catch (error) {
       if (!/Execution context was destroyed|Cannot find context/.test(error.message)) throw error;
     }
@@ -81,7 +81,7 @@ export async function runShots(outDir, specs, options = {}) {
   await mkdir(outDir, { recursive: true });
   const server = await serve(options.root);
   const port = server.address().port;
-  const profile = await mkdtemp(path.join(os.tmpdir(), 'mope-shots-'));
+  const profile = await mkdtemp(path.join(os.tmpdir(), 'atorie-shots-'));
   const { width = 1100, height = 760, chromeArgs = [], fakeClock = true } = options;
   const chrome = spawn(chromePath, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
     `--window-size=${width},${height}`, '--hide-scrollbars', '--force-device-scale-factor=1',

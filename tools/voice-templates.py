@@ -79,8 +79,8 @@ def build(args):
 
 
 def evaluate(args):
-    env = dict(os.environ, MOPE_ARCTIC=str(args.arctic.resolve()), MOPE_ESC=str(args.esc.resolve()))
-    result = subprocess.run(['cargo', 'test', '--release', '--locked', '-p', 'mope-voice', '--lib',
+    env = dict(os.environ, ATORIE_ARCTIC=str(args.arctic.resolve()), ATORIE_ESC=str(args.esc.resolve()))
+    result = subprocess.run(['cargo', 'test', '--release', '--locked', '-p', 'atorie-voice', '--lib',
                     'mouth::evaluation::local_corpora', '--', '--ignored', '--nocapture',
                     '--test-threads=1'], cwd=ROOT / 'app', env=env, check=False)
     raise SystemExit(result.returncode)
@@ -126,7 +126,7 @@ def main():
     b = subs.add_parser('build', help='fit templates; keep held-out clip speakers out of --speakers')
     b.add_argument('--arctic', type=Path, required=True)
     b.add_argument('--speakers', default='awb,clb,jmk,ksp,rms')
-    b.add_argument('--output', type=Path, default=ROOT / 'app/mope-voice/assets/vowels.json')
+    b.add_argument('--output', type=Path, default=ROOT / 'app/atorie-voice/assets/vowels.json')
     b.set_defaults(run=build)
     e = subs.add_parser('eval', help='LOSO mouth, gate, level, onset and CPU metrics on local corpora')
     e.add_argument('--arctic', type=Path, required=True)
@@ -134,7 +134,7 @@ def main():
     e.set_defaults(run=evaluate)
     f = subs.add_parser('fixtures', help='reproduce the 20 held-out excerpts and three generated WAVs')
     f.add_argument('--arctic', type=Path, required=True)
-    f.add_argument('--output', type=Path, default=ROOT / 'app/mope-voice/tests/clips')
+    f.add_argument('--output', type=Path, default=ROOT / 'app/atorie-voice/tests/clips')
     f.set_defaults(run=fixtures)
     args = parser.parse_args()
     args.run(args)

@@ -84,7 +84,7 @@ async function sheetsInPage() {
   buddy.apply({ voiceMouth: 1 });
   result['mouths.png'] = mouthSheet.el.toDataURL('image/png');
   const outfitSheet = canvas(7, 9, 810, 675, 'Moods by outfit · intensity 1');
-  for (const [row, wear] of MOPE_OPTIONS.wear.entries()) for (const [col, mood] of moods.entries()) {
+  for (const [row, wear] of ATORIE_OPTIONS.wear.entries()) for (const [col, mood] of moods.entries()) {
     set(mood, 1, wear);
     const p = await sample(`${wear} ${mood}`);
     cell(outfitSheet, p, col, row, `${wear} · ${mood}`);

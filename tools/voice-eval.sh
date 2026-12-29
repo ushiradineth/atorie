@@ -28,34 +28,34 @@ if [ -n "$model" ]; then
     printf 'SenseVoice SHA-256 mismatch; evaluation refused\n' >&2
     exit 1
   fi
-  export MOPE_SENSEVOICE_MODEL="$(cd "$(dirname "$model")" && pwd)/$(basename "$model")"
+  export ATORIE_SENSEVOICE_MODEL="$(cd "$(dirname "$model")" && pwd)/$(basename "$model")"
   printf 'SenseVoice SHA-256 verified\n'
   model_tests=(--include-ignored)
 else
   printf 'SKIP optional SenseVoice tests: supply --model FILE\n'
 fi
 if [ -n "$assets" ]; then
-  export MOPE_VOICE_ASSETS="$(cd "$assets" && pwd)"
-  if [ -f "$MOPE_VOICE_ASSETS/silero/silero_vad.onnx" ]; then
-    export MOPE_SILERO_MODEL="$MOPE_VOICE_ASSETS/silero/silero_vad.onnx"
+  export ATORIE_VOICE_ASSETS="$(cd "$assets" && pwd)"
+  if [ -f "$ATORIE_VOICE_ASSETS/silero/silero_vad.onnx" ]; then
+    export ATORIE_SILERO_MODEL="$ATORIE_VOICE_ASSETS/silero/silero_vad.onnx"
   fi
 fi
 if [ -n "$cache" ]; then
-  export MOPE_VOICE_CACHE="$cache"
+  export ATORIE_VOICE_CACHE="$cache"
 fi
 cd "$root"
-cargo test --manifest-path app/Cargo.toml --release --locked -p mope-voice --lib emotion::tests -- --nocapture --test-threads=1 "${model_tests[@]}"
-cargo test --manifest-path app/Cargo.toml --release --locked -p mope-voice --test emotion -- --nocapture --test-threads=1
+cargo test --manifest-path app/Cargo.toml --release --locked -p atorie-voice --lib emotion::tests -- --nocapture --test-threads=1 "${model_tests[@]}"
+cargo test --manifest-path app/Cargo.toml --release --locked -p atorie-voice --test emotion -- --nocapture --test-threads=1
 if [ "$full" -eq 1 ]; then
   if [ -z "$assets" ] || [ -z "$model" ]; then
     printf 'Full evaluation needs both --model and --assets (see tools/voice-eval.md)\n' >&2
     exit 2
   fi
   # The paced reading measures CPU and lag, so it runs alone, after the others.
-  if ! cargo test --manifest-path app/Cargo.toml --release --locked -p mope-voice --lib emotion::evaluation -- --ignored --nocapture --test-threads=1 --skip grid_experiment --skip neutral_reading_and_cpu_paced; then
+  if ! cargo test --manifest-path app/Cargo.toml --release --locked -p atorie-voice --lib emotion::evaluation -- --ignored --nocapture --test-threads=1 --skip grid_experiment --skip neutral_reading_and_cpu_paced; then
     result=1
   fi
-  if ! env -u MOPE_VOICE_CACHE cargo test --manifest-path app/Cargo.toml --release --locked -p mope-voice --lib emotion::evaluation::neutral_reading_and_cpu_paced -- --ignored --nocapture --test-threads=1; then
+  if ! env -u ATORIE_VOICE_CACHE cargo test --manifest-path app/Cargo.toml --release --locked -p atorie-voice --lib emotion::evaluation::neutral_reading_and_cpu_paced -- --ignored --nocapture --test-threads=1; then
     result=1
   fi
 fi
@@ -64,7 +64,7 @@ if [ "$grid" -eq 1 ]; then
     printf 'Grid needs both --model and --assets (see tools/voice-eval.md)\n' >&2
     exit 2
   fi
-  cargo test --manifest-path app/Cargo.toml --release --locked -p mope-voice --lib emotion::evaluation::grid_experiment -- --ignored --nocapture --test-threads=1
+  cargo test --manifest-path app/Cargo.toml --release --locked -p atorie-voice --lib emotion::evaluation::grid_experiment -- --ignored --nocapture --test-threads=1
 fi
 
 exit "$result"

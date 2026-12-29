@@ -1,4 +1,4 @@
-// End to end on the dev machine: the real `mope` server, the real `mope-voice` child fed a WAV file,
+// End to end on the dev machine: the real `atorie` server, the real `atorie-voice` child fed a WAV file,
 // and the real overlay page in headless Chrome. Checks that the mouth follows the voice messages, opens in
 // speech, closes in silence and goes back to neutral when voice is switched off, and that voice is not running when off.
 //
@@ -7,8 +7,8 @@
 // frame intervals, each capped at 50 ms the way the overlay caps its own step. On a busy machine frames are
 // slower, so wall time stretches, but the page's response and the windows below stay in page time.
 //
-// Test-only pieces, never shipped: a shell wrapper named `mope-voice` in a temp folder, which mope
-// starts instead of the real one. It drops mope's microphone arguments and runs the real `mope-voice`
+// Test-only pieces, never shipped: a shell wrapper named `atorie-voice` in a temp folder, which atorie
+// starts instead of the real one. It drops atorie's microphone arguments and runs the real `atorie-voice`
 // with `--wav`. The WAV is 16 kHz speech from the committed CMU ARCTIC fixtures, followed by digital
 // silence. No microphone is opened. Settings go to a temp HOME, and every process is stopped at the end.
 // Needs a Chrome-family browser: `CHROME` from `nix develop`, or an installed Chrome on macOS.
@@ -24,7 +24,7 @@ import test from 'node:test';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const appDir = path.join(repo, 'app');
-const clips = path.join(appDir, 'mope-voice/tests/clips');
+const clips = path.join(appDir, 'atorie-voice/tests/clips');
 const chromePath = process.env.CHROME || [
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   '/Applications/Chromium.app/Contents/MacOS/Chromium',
@@ -55,14 +55,14 @@ function freePort() {
 }
 
 function buildHostPrograms() {
-  const run = spawnSync('cargo', ['build', '--locked', '-p', 'mope', '-p', 'mope-voice'], {
+  const run = spawnSync('cargo', ['build', '--locked', '-p', 'atorie', '-p', 'atorie-voice'], {
     cwd: appDir,
     encoding: 'utf8',
     timeout: 540_000,
   });
   assert.equal(run.status, 0, `cargo build failed:\n${run.stdout}\n${run.stderr}`);
   const dir = path.join(process.env.CARGO_TARGET_DIR || path.join(appDir, 'target'), 'debug');
-  return { mope: path.join(dir, 'mope'), voice: path.join(dir, 'mope-voice') };
+  return { atorie: path.join(dir, 'atorie'), voice: path.join(dir, 'atorie-voice') };
 }
 
 // Pulls the 16-bit mono PCM out of a RIFF file and refuses anything else.
@@ -107,11 +107,11 @@ function wavOf(pcm) {
 // Shell-safe single-quoted path.
 const quote = s => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
-// The wrapper: mope passes `--mic default` (and `--model` when a model file is present). Both are
-// replaced by the WAV, so the real mope-voice runs unchanged apart from its input.
+// The wrapper: atorie passes `--mic default` (and `--model` when a model file is present). Both are
+// replaced by the WAV, so the real atorie-voice runs unchanged apart from its input.
 function wrapperScript(realVoice, wav) {
   return `#!/bin/sh
-# TEST ONLY: stands in for mope-voice and feeds a WAV file instead of the microphone.
+# TEST ONLY: stands in for atorie-voice and feeds a WAV file instead of the microphone.
 model=
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -126,7 +126,7 @@ exec ${quote(realVoice)} --wav ${quote(wav)}
 `;
 }
 
-// Every process this run started has the temp folder in its command line (mope, mope-voice,
+// Every process this run started has the temp folder in its command line (atorie, atorie-voice,
 // Chrome and its helpers), so searching the process table finds anything left behind.
 function processesMentioning(text) {
   const out = spawnSync('ps', ['-axww', '-o', 'pid=,command='], { encoding: 'utf8' }).stdout || '';
@@ -277,23 +277,55 @@ function judgeMouth(samples, msgs) {
   return { outside, openJudged };
 }
 
-test('real mope and mope-voice on a WAV drive the overlay mouth, and voice off stops everything', {
+test('a first start takes the token from the old Mope settings and leaves that file as it was', {
+  skip: process.platform === 'win32' && 'runs on the dev machine only',
+  timeout: 600_000,
+}, async t => {
+  const host = buildHostPrograms();
+  const home = await mkdtemp(path.join(os.tmpdir(), 'atorie-import-'));
+  let server;
+  t.after(async () => {
+    server?.kill('SIGKILL');
+    await rm(home, { recursive: true, force: true });
+  });
+  // where the programs keep settings under this HOME
+  const folder = name => process.platform === 'darwin'
+    ? path.join(home, 'Library', 'Application Support', name)
+    : path.join(home, '.config', name);
+  const old = await readFile(path.join(appDir, 'atorie/tests/fixtures/settings-v1.json'));
+  await mkdir(folder('mope'), { recursive: true });
+  await writeFile(path.join(folder('mope'), 'settings.json'), old);
+
+  server = spawn(host.atorie, ['--port', String(await freePort())], {
+    env: { ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(home, '.config') },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let out = '';
+  server.stdout.on('data', d => { out += d; });
+  const token = await waitFor(() => out.match(/token=([0-9a-f]+)/)?.[1], { timeout: 20_000, what: 'atorie to print its URL' });
+
+  assert.equal(token, JSON.parse(old).token);
+  assert.equal(JSON.parse(await readFile(path.join(folder('atorie'), 'settings.json'), 'utf8')).token, token);
+  assert.deepEqual(await readFile(path.join(folder('mope'), 'settings.json')), old);
+});
+
+test('real atorie and atorie-voice on a WAV drive the overlay mouth, and voice off stops everything', {
   skip: process.platform === 'win32' && 'runs on the dev machine only',
   timeout: 240_000,
 }, async t => {
   assert.ok(chromePath, 'no Chrome-family browser found: run inside `nix develop` or set CHROME');
   const host = buildHostPrograms();
 
-  const root = await mkdtemp(path.join(os.tmpdir(), 'mope-e2e-'));
-  let mope;
+  const root = await mkdtemp(path.join(os.tmpdir(), 'atorie-e2e-'));
+  let atorie;
   let chrome;
   t.after(async () => {
     if (chrome) await chrome.close();
-    if (mope && mope.exitCode === null) {
-      mope.kill('SIGTERM');
-      await waitFor(() => mope.exitCode !== null || mope.signalCode !== null, { timeout: 3000 }).catch(() => mope.kill('SIGKILL'));
+    if (atorie && atorie.exitCode === null) {
+      atorie.kill('SIGTERM');
+      await waitFor(() => atorie.exitCode !== null || atorie.signalCode !== null, { timeout: 3000 }).catch(() => atorie.kill('SIGKILL'));
     }
-    // mope-voice must end once its stdin closes; give it a moment, then fail if anything is left.
+    // atorie-voice must end once its stdin closes; give it a moment, then fail if anything is left.
     const left = await waitFor(async () => processesMentioning(root).length === 0, { timeout: 5000, what: 'no processes left' })
       .then(() => [], () => processesMentioning(root));
     await rm(root, { recursive: true, force: true });
@@ -306,33 +338,33 @@ test('real mope and mope-voice on a WAV drive the overlay mouth, and voice off s
   const wav = path.join(root, 'speech-then-silence.wav');
   await writeFile(wav, wavOf(Buffer.concat([speech, silence])));
 
-  // The program mope runs as `mope-voice` sits beside mope, so mope is copied into a temp folder with it.
+  // The program atorie runs as `atorie-voice` sits beside atorie, so atorie is copied into a temp folder with it.
   const bin = path.join(root, 'bin');
   await mkdir(bin);
-  await copyFile(host.mope, path.join(bin, 'mope'));
-  await chmod(path.join(bin, 'mope'), 0o755);
-  await writeFile(path.join(bin, 'mope-voice'), wrapperScript(host.voice, wav));
-  await chmod(path.join(bin, 'mope-voice'), 0o755);
+  await copyFile(host.atorie, path.join(bin, 'atorie'));
+  await chmod(path.join(bin, 'atorie'), 0o755);
+  await writeFile(path.join(bin, 'atorie-voice'), wrapperScript(host.voice, wav));
+  await chmod(path.join(bin, 'atorie-voice'), 0o755);
 
   const home = path.join(root, 'home');
   const port = await freePort();
-  mope = spawn(path.join(bin, 'mope'), ['--port', String(port)], {
+  atorie = spawn(path.join(bin, 'atorie'), ['--port', String(port)], {
     env: { ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(home, '.config') },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
-  let mopeOut = '';
-  let mopeErr = '';
-  mope.stdout.on('data', d => { mopeOut += d; });
-  mope.stderr.on('data', d => { mopeErr += d; });
+  let atorieOut = '';
+  let atorieErr = '';
+  atorie.stdout.on('data', d => { atorieOut += d; });
+  atorie.stderr.on('data', d => { atorieErr += d; });
   const token = await waitFor(() => {
-    const m = mopeOut.match(/token=([A-Za-z0-9_-]+)/);
+    const m = atorieOut.match(/token=([A-Za-z0-9_-]+)/);
     return m && m[1];
-  }, { timeout: 20_000, what: 'mope to print its URL' }).catch(e => {
-    throw new Error(`${e.message}\nstdout: ${mopeOut}\nstderr: ${mopeErr}`);
+  }, { timeout: 20_000, what: 'atorie to print its URL' }).catch(e => {
+    throw new Error(`${e.message}\nstdout: ${atorieOut}\nstderr: ${atorieErr}`);
   });
   // The settings file must be in the temp HOME, never the user's real one.
-  const settingsDir = path.join(home, 'Library', 'Application Support', 'mope');
-  const settingsDirLinux = path.join(home, '.config', 'mope');
+  const settingsDir = path.join(home, 'Library', 'Application Support', 'atorie');
+  const settingsDirLinux = path.join(home, '.config', 'atorie');
   assert.ok(existsSync(settingsDir) || existsSync(settingsDirLinux), 'settings were not written to the temp HOME');
 
   chrome = await startChrome(path.join(root, 'chrome'));
@@ -379,9 +411,9 @@ test('real mope and mope-voice on a WAV drive the overlay mouth, and voice off s
   const overlayOff = from => waitFor(async () => (await messagesOf('overlay')).find(e => e.m.t === 'state' && e.m.voice === false && e.pt >= from),
     { timeout: 5000, what: 'overlay to hear voice off' });
 
-  // Turn voice on, and wait for mope-voice to say it has opened the WAV.
+  // Turn voice on, and wait for atorie-voice to say it has opened the WAV.
   await evalJs('window.__panel.send(JSON.stringify({ t: "voice", on: true }))');
-  const ready = await waitFor(async () => (await messagesOf('panel')).find(e => e.m.t === 'ready'), { timeout: WAIT, what: 'mope-voice ready' });
+  const ready = await waitFor(async () => (await messagesOf('panel')).find(e => e.m.t === 'ready'), { timeout: WAIT, what: 'atorie-voice ready' });
   assert.ok(['model', 'basic'].includes(ready.m.emotion), `unexpected emotion mode: ${ready.m.emotion}`);
 
   // Run 1: sample until the messages say the mouth closed after speech and the page has had time to follow.
@@ -436,7 +468,7 @@ test('real mope and mope-voice on a WAV drive the overlay mouth, and voice off s
   await evalJs('window.__panel.send(JSON.stringify({ t: "voice", on: false }))');
   const off1 = await overlayOff(ready.pt);
   await waitFor(async () => (await panelState())?.voice === false, { timeout: 5000, what: 'state voice false' });
-  assert.deepEqual(processesMentioning(`--wav ${wav}`), [], 'mope-voice still running after voice was switched off');
+  assert.deepEqual(processesMentioning(`--wav ${wav}`), [], 'atorie-voice still running after voice was switched off');
   const afterOff = [];
   const offDone = await sampleUntil(afterOff, async () => afterOff.at(-1).pt >= off1.pt + FOLLOW + SETTLE);
   assert.ok(offDone, `the page did not reach ${FOLLOW + SETTLE} s of page time after voice off within ${WAIT / 1000} s`);
@@ -469,7 +501,7 @@ test('real mope and mope-voice on a WAV drive the overlay mouth, and voice off s
   const readyCount = panelAll.filter(e => e.m.t === 'ready').length;
   await evalJs('window.__panel.send(JSON.stringify({ t: "voice", on: true }))');
   const ready2 = await waitFor(async () => (await messagesOf('panel')).filter(e => e.m.t === 'ready')[readyCount],
-    { timeout: WAIT, what: 'second mope-voice ready' });
+    { timeout: WAIT, what: 'second atorie-voice ready' });
   const run2 = [];
   let beforeStop;
   await waitFor(async () => {
@@ -484,7 +516,7 @@ test('real mope and mope-voice on a WAV drive the overlay mouth, and voice off s
   await evalJs('window.__panel.send(JSON.stringify({ t: "voice", on: false }))');
   const off2 = await overlayOff(ready2.pt);
   await waitFor(async () => (await panelState())?.voice === false, { timeout: 5000, what: 'second state voice false' });
-  assert.deepEqual(processesMentioning(`--wav ${wav}`), [], 'mope-voice still running after the mid-speech stop');
+  assert.deepEqual(processesMentioning(`--wav ${wav}`), [], 'atorie-voice still running after the mid-speech stop');
   const stopDone = await sampleUntil(run2, async () => run2.at(-1).pt >= off2.pt + FOLLOW + SETTLE);
   assert.ok(stopDone, `the page did not reach ${FOLLOW + SETTLE} s of page time after the stop within ${WAIT / 1000} s`);
 

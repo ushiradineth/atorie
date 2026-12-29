@@ -4,10 +4,10 @@ Run inside `nix develop`:
 
 ```sh
 ./tools/voice-eval.sh --model /local/sensevoice-small.int8.onnx
-./tools/voice-eval.sh --model /local/sensevoice-small.int8.onnx --assets /local/assets --full --cache /private/tmp/mope-voice-cache
+./tools/voice-eval.sh --model /local/sensevoice-small.int8.onnx --assets /local/assets --full --cache /private/tmp/atorie-voice-cache
 ```
 
-The default check adds only short synthetic and rules tests and one engine test on a committed CMU ARCTIC clip (about 10 seconds in debug). Tests that need the external model are ignored in the regular check and print `SKIP` if run without `MOPE_SENSEVOICE_MODEL`. The script verifies the model's SHA-256 and enables the real-model tests when its path is supplied. It never downloads, records or writes audio, transcripts or model text. Only aggregate numbers are printed. The optional `--cache DIR` stores derived prosody numbers and the five emotion log-probabilities plus laughter probability, keyed by a window hash, in a temporary directory outside the repository. Atomic writes allow concurrent cache warming. Cache files contain no paths, speaker names, labels or text. Reuse the same directory for sweeps; remove it when the frontend or model changes. Cache hooks compile only into library tests. The paced CPU/lag run always disables the cache and rejects an inherited cache setting.
+The default check adds only short synthetic and rules tests and one engine test on a committed CMU ARCTIC clip (about 10 seconds in debug). Tests that need the external model are ignored in the regular check and print `SKIP` if run without `ATORIE_SENSEVOICE_MODEL`. The script verifies the model's SHA-256 and enables the real-model tests when its path is supplied. It never downloads, records or writes audio, transcripts or model text. Only aggregate numbers are printed. The optional `--cache DIR` stores derived prosody numbers and the five emotion log-probabilities plus laughter probability, keyed by a window hash, in a temporary directory outside the repository. Atomic writes allow concurrent cache warming. Cache files contain no paths, speaker names, labels or text. Reuse the same directory for sweeps; remove it when the frontend or model changes. Cache hooks compile only into library tests. The paced CPU/lag run always disables the cache and rejects an inherited cache setting.
 
 Local corpus layout (not shipped): `emo/meta.json` and 16 kHz mono 16-bit `emo/<id>.wav`, `esc/{laughing,keyboard_typing,mouse_click,breathing,coughing}-<0..29>.wav`, `arctic/<speaker>-<id>.wav`. The metadata reader selects only id, speaker and emotion label and discards all other fields. CREMA-D label strings are ANG/HAP/NEU/SAD, MELD integer labels are 0/3/4/5/6 for anger/joy/neutral/sadness/surprise. Fear and disgust are excluded, and speakers need at least fifteen labelled clips. No samples or identity labels are printed or saved.
 
@@ -75,7 +75,7 @@ failure status after printing both sets of results. A missed target is not conve
 ## Tune-only experiments
 
 ```sh
-./tools/voice-eval.sh --model FILE --assets DIR --grid --cache /private/tmp/mope-voice-cache
+./tools/voice-eval.sh --model FILE --assets DIR --grid --cache /private/tmp/atorie-voice-cache
 ```
 
 `grid_experiment` reuses derived numbers and reports only CREMA-D tuning speakers and ARCTIC
@@ -83,9 +83,9 @@ awb/bdl/clb. It compares full-learning windows (6, 10, 16) against expressive we
 sweeps sd floors, probability floors, sensitivity and calm learning, compares calm-reading change
 rates on the simulated clock, and checks whether loud, high speech can rescue missed happy clips.
 
-For the sad task's focused probes, set `MOPE_VOICE_TUNE_ONLY=1` and run the ignored
+For the sad task's focused probes, set `ATORIE_VOICE_TUNE_ONLY=1` and run the ignored
 `emotion::evaluation::response::streaming_response` and `atypical_start_recovers` library tests.
-`MOPE_VOICE_VARIANT=before|after` selects one reference. `MOPE_VOICE_DIAG=1` prints numeric window
+`ATORIE_VOICE_VARIANT=before|after` selects one reference. `ATORIE_VOICE_DIAG=1` prints numeric window
 scores, probabilities, reconstructed unsmoothed S/arousal, neutral cancellation, and per-trial
 speaker ordinals and delays. Detailed window diagnostics are tuning-only. No text model output or
 source identities are printed. `response::grid_experiment_sad` compares tuning clip scores and

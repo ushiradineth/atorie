@@ -1,5 +1,5 @@
 Silero VAD: MIT licence (https://github.com/snakers4/silero-vad, v6.3)
-Copied from app/mope-voice/tests/clips/ATTRIBUTION.md. The model in mope-voice is unmodified.
+Copied from app/atorie-voice/tests/clips/ATTRIBUTION.md. The model in atorie-voice is unmodified.
 
 MIT License
 

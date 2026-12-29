@@ -18,7 +18,7 @@ const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const exec = promisify(execFile);
 const context = { window: {} };
 vm.runInNewContext(await readFile(path.join(repo, 'overlay/options.js'), 'utf8'), context);
-const { chooseMood, blendMouth, placeMouth, sliceTriangles } = context.window.MOPE_CHARACTER;
+const { chooseMood, blendMouth, placeMouth, sliceTriangles } = context.window.ATORIE_CHARACTER;
 const plain = value => JSON.parse(JSON.stringify(value));
 const choose = value => plain(chooseMood(value));
 
@@ -396,7 +396,7 @@ function moodShapes() {
 }
 
 test('browser: the mouth morphs without jumps, stays clear of the glasses and barely moves the head', { timeout: 120_000 }, async t => {
-  const temp = await mkdtemp(path.join(os.tmpdir(), 'mope-morph-'));
+  const temp = await mkdtemp(path.join(os.tmpdir(), 'atorie-morph-'));
   t.after(() => rm(temp, { recursive: true, force: true }));
   const rest = "buddy.apply({scene:'over',sleepAfter:0,ambient:'rest'});buddy.blink(false);";
   let moves, gaps, moods;
@@ -447,7 +447,7 @@ test('browser: the mouth morphs without jumps, stays clear of the glasses and ba
   assert.ok(moods['hype 0.5'].width >= moods['happy 0.5'].width * 1.5, 'hype reads as more than a smile at .5');
 });
 
-// The approved overlay is commit ad87210 in the mope repository and cc92a98 in this one. Use whichever exists here.
+// The approved overlay is commit ad87210 in the original repository and cc92a98 in this one. Use whichever exists here.
 async function approvedBaseline() {
   for (const ref of ['ad87210', 'cc92a98']) {
     try {
@@ -460,7 +460,7 @@ async function approvedBaseline() {
 
 // Batched drawing differs from the baseline by a step or so on some shots, so both sides are always rendered twice.
 test('browser: match the approved baseline; resets and expressions work', { timeout: 180_000 }, async t => {
-  const temp = await mkdtemp(path.join(os.tmpdir(), 'mope-character-'));
+  const temp = await mkdtemp(path.join(os.tmpdir(), 'atorie-character-'));
   t.after(() => rm(temp, { recursive: true, force: true }));
   // Archive the approved baseline into this task's temporary directory, never the other live checkout.
   const baseline = await approvedBaseline();
@@ -468,13 +468,15 @@ test('browser: match the approved baseline; resets and expressions work', { time
   const tar = path.join(temp, 'baseline.tar');
   await writeFile(tar, archive);
   await exec('tar', ['-xf', tar, '-C', temp]);
+  // The heading and one scene button were renamed since the baseline. Both sides get the same words in shots.
+  const sameWords = "document.querySelector('h1').textContent='Name';document.querySelector('#scene [data-v=clean]').textContent='Alone';";
   const specs = [];
   for (const query of ['?stream', '']) {
     let first = true;
-    for (const scene of context.window.MOPE_OPTIONS.scene) for (const wear of context.window.MOPE_OPTIONS.wear) {
+    for (const scene of context.window.ATORIE_OPTIONS.scene) for (const wear of context.window.ATORIE_OPTIONS.wear) {
       specs.push({ name: `${query ? 'stream' : 'playground'}-${scene}-${wear}`, query,
         reuse: !first, advance: first ? 1500 : 16,
-        js: `buddy.apply(${JSON.stringify({ wear, scene, mood: 'auto', ambient: 'rest', sleepAfter: 0 })})` });
+        js: `${sameWords}buddy.apply(${JSON.stringify({ wear, scene, mood: 'auto', ambient: 'rest', sleepAfter: 0 })})` });
       first = false;
     }
   }
@@ -506,7 +508,7 @@ test('browser: match the approved baseline; resets and expressions work', { time
 });
 
 test('browser: the mouth never crosses bridge, glasses, eyes or collar, and the head stays under 5 px a frame', { timeout: 180_000 }, async t => {
-  const temp = await mkdtemp(path.join(os.tmpdir(), 'mope-speech-'));
+  const temp = await mkdtemp(path.join(os.tmpdir(), 'atorie-speech-'));
   t.after(() => rm(temp, { recursive: true, force: true }));
   let results;
   await runShots(temp, [{ name: 'speech', query: '?stream', capture: false }], {

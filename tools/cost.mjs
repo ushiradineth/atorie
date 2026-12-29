@@ -77,7 +77,7 @@ const config = extra => JSON.stringify({ t: 'config', scene: 'over', wear: 'shu'
 async function options() {
   const context = { window: {} };
   vm.runInNewContext(await readFile(path.join(repo, 'overlay/options.js'), 'utf8'), context);
-  return context.window.MOPE_OPTIONS;
+  return context.window.ATORIE_OPTIONS;
 }
 
 const median = list => list.slice().sort((a, b) => a - b)[list.length >> 1];
@@ -85,7 +85,7 @@ const mean = list => list.reduce((a, b) => a + b, 0) / list.length;
 
 export async function measure({ root = path.join(repo, 'overlay'), width = 1100, height = 760,
   swiftshader = false, live = false, matrix = false, level, frames = swiftshader ? 60 : 900 } = {}) {
-  const temp = await mkdtemp(path.join(os.tmpdir(), 'mope-cost-'));
+  const temp = await mkdtemp(path.join(os.tmpdir(), 'atorie-cost-'));
   const chromeArgs = swiftshader ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : [];
   const shared = { root, width, height, chromeArgs };
   const result = { width, height, swiftshader, scenarios: {} };

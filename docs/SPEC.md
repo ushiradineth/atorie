@@ -2,11 +2,11 @@
 
 ## Shape
 
-    mope-input.exe (only while tracking is on) -> mope.exe -> ws://127.0.0.1:4747/ws -> overlay/
+    atorie-input.exe (only while tracking is on) -> atorie.exe -> ws://127.0.0.1:4747/ws -> overlay/
                                                      |
                                                      /panel: settings, tracking switches, export
 
-`mope.exe` also serves the pages over HTTP, so OBS needs one Browser Source URL,
+`atorie.exe` also serves the pages over HTTP, so OBS needs one Browser Source URL,
 `http://127.0.0.1:4747/?stream&token=...`, and one Custom Browser Dock URL,
 `http://127.0.0.1:4747/panel?token=...`.
 
@@ -14,7 +14,7 @@
 - An OBS Browser Source gives real per-pixel transparency with no window on screen. OBS window capture of a transparent native window is unreliable.
 - The panel is a web page so it docks inside OBS and needs no separate window or UI library.
 - Input code lives in its own program so that turning tracking off removes it from the machine's running processes.
-- An exported HTML file works in OBS with no Mope program running at all.
+- An exported HTML file works in OBS with no Atorie program running at all.
 
 ## Drawing cost (overlay)
 
@@ -81,7 +81,7 @@ Map from Raw Input scan codes (plus the E0 flag), not virtual keys, so other key
 - Even block ids hint at what is typed, so provide a stop hotkey and show clearly whether tracking is on.
 
 ## Build order
-See `docs/plans/mope-v1.md`. It also defines the added config fields (`scene`, `ambient`, `sleepAfter`, `sensitivity`, `colors`) and the panel messages.
+See `docs/plans/atorie-v1.md`. It also defines the added config fields (`scene`, `ambient`, `sleepAfter`, `sensitivity`, `colors`) and the panel messages.
 
 ## Check before relying on these
 - **Vanguard (Valorant, League).** Riot blocks the Interception driver. No Riot statement approving a Raw Input listener was found. Finish and test with Minecraft first; the streamer decides about Riot games after asking Riot support.
@@ -102,21 +102,21 @@ This section is the single normative voice protocol; the voice plan describes im
 
 All messages are one JSON object per line or frame, under 256 UTF-8 bytes unless noted, excluding the line ending. Output numbers have at most two decimals, including saved calibration profiles. Reject unknown fields, unknown enum values, non-finite numbers, wrong types and out-of-range values. Do not clamp invalid incoming commands.
 
-### Starting mope-voice
-- `mope-voice --list` prints one `mics` line and exits. It opens no stream.
-- `mope-voice --mic default|<id> [--model <file>]` runs until stdin closes.
+### Starting atorie-voice
+- `atorie-voice --list` prints one `mics` line and exits. It opens no stream.
+- `atorie-voice --mic default|<id> [--model <file>]` runs until stdin closes.
 - `--wav <file> [--fast]` replaces the mic.
 
 Changing the mic restarts the program. Other settings go over stdin, so the baseline is not lost.
 
-### mope -> mope-voice (stdin)
+### atorie -> atorie-voice (stdin)
 | Message | When |
 |---|---|
 | `{"t":"tune","gate":-50,"mouth":1,"mood":1,"sense":1,"hold":4,"allow":["happy","hype","angry","sad","surprised","laugh"]}` | at start and on change |
 | `{"t":"profile","data":{...}}` | at start, if one is saved. Up to 4 KB |
 | `{"t":"calibrate","op":"start"}` or `"cancel"` | from the panel |
 
-### mope-voice -> mope (stdout)
+### atorie-voice -> atorie (stdout)
 | Message | Range | Rate |
 |---|---|---|
 | `{"t":"ready","emotion":"model"}` | `model` or `basic` | once per stream opened |
@@ -129,16 +129,16 @@ Changing the mic restarts the program. Other settings go over stdin, so the base
 | `{"t":"fault","code":"lost"}` | `none` `no_mic` `lost` `busy` `denied` `silent` `model_bad` | on change |
 | `{"t":"mics","list":[{"id":"...","name":"...","default":true}]}` | up to 32 items, 16 KB | `--list` only |
 
-`mope` drops any line that breaks these ranges, as `tracking.rs` does now, with a larger limit for `profile` and `mics` only.
+`atorie` drops any line that breaks these ranges, as `tracking.rs` does now, with a larger limit for `profile` and `mics` only.
 
-### mope -> overlay
+### atorie -> overlay
 - `mouth`, `mood` and `laugh`, unchanged.
 - `{"t":"hush"}` when voice stops for any reason: close the mouth, end the laugh, forget the voice mood. Do not reuse `release`, which lets go of held keys.
 - The overlay does the same reset **itself** when its socket closes, because no `hush` can arrive then. It also does it on a `state` with `voice` false, in case
   it missed the `hush`. Closing the socket still releases the keys, as today.
 - `{"t":"state","kb":false,"mouse":false,"voice":false}`: `voice` is new. Never saved.
 
-### mope -> panel
+### atorie -> panel
 `state`, `mood`, `laugh`, `meter`, `calib`, `fault`, `ready`, and:
 
     {"t":"mics","list":[...],"selected":"default"}
@@ -146,7 +146,7 @@ Changing the mic restarts the program. Other settings go over stdin, so the base
 
 Mic names can contain a person's name, so `mics` goes to panels only and is never logged. The profile data itself never goes to a page.
 
-### What mope resends
+### What atorie resends
 On every connect, and again when a page has fallen too far behind (`server.rs` uses the same snapshot for both). In this order:
 
 | | Overlay | Panel |
@@ -162,10 +162,10 @@ On every connect, and again when a page has fallen too far behind (`server.rs` u
 - `mood` and `laugh` are sent even when neutral or off, so a page that fell behind drops a stale one. Before the first real one, send
   `{"t":"mood","mood":"neutral","level":0,"arousal":0,"valence":0}` and `{"t":"laugh","on":false}`.
 - `mouth`, `meter` and `calib` are not resent. The next one arrives within a fraction of a second.
-- `mope` forgets the last `mood`, `laugh` and `ready` when voice stops. It keeps the last `fault`, so the panel can say why it stopped.
-- Connecting never starts `mope-voice`. The panel sends `{"t":"mics"}` when its voice section opens, and only that runs `mope-voice --list`.
+- `atorie` forgets the last `mood`, `laugh` and `ready` when voice stops. It keeps the last `fault`, so the panel can say why it stopped.
+- Connecting never starts `atorie-voice`. The panel sends `{"t":"mics"}` when its voice section opens, and only that runs `atorie-voice --list`.
 
-### Panel -> mope
+### Panel -> atorie
     {"t":"voice","on":true}
     {"t":"mics"}
     {"t":"mic","id":"default"}
@@ -199,7 +199,7 @@ new `Settings` fields, and test with a real old file.
 
 ### Voice privacy and lifecycle
 
-- Microphone code exists only in `app/mope-voice`. The server starts capture and inference only after an explicit voice-on request. An explicit panel mic-list request may run the short-lived `--list` child without opening a stream. Voice is off at every launch. Off means the voice process is not running, including capture, inference and reconnect workers.
+- Microphone code exists only in `app/atorie-voice`. The server starts capture and inference only after an explicit voice-on request. An explicit panel mic-list request may run the short-lived `--list` child without opening a stream. Voice is off at every launch. Off means the voice process is not running, including capture, inference and reconnect workers.
 - The child has no network code, downloads nothing and writes no files. Never store, log or send raw audio, transcripts, phoneme sequences, model text, file paths or mic names to logs, telemetry, crash reports or any remote destination. In-memory audio windows are temporary. `--wav` reads a user-supplied local file; it never records a microphone to disk.
 - Only the derived values in this protocol may leave the child. `mics` is the explicit local metadata exception: identifiers and names may reach the parent and panel only, without logging. The selected mic id may be saved locally in Settings. Never send it to overlays, presets or exports.
 - A calibration profile contains only the numeric schema below and may be saved locally in Settings. Never send profile data to a page. It may not contain audio, strings, paths or identifiers.

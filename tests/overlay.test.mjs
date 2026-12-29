@@ -11,7 +11,7 @@ import { runShots } from '../tools/shots.mjs';
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 test('stream and workshop scenes render without errors and are deterministic', async t => {
-  const temp = await mkdtemp(path.join(os.tmpdir(), 'mope-overlay-test-'));
+  const temp = await mkdtemp(path.join(os.tmpdir(), 'atorie-overlay-test-'));
   t.after(() => rm(temp, { recursive: true, force: true }));
 
   const specs = ['stream|?stream', "workshop|?stream|buddy.apply({scene:'shop'})"];
@@ -65,7 +65,7 @@ const PACING = `window.WebSocket = class { send() {} close() {} };
   }`;
 
 test('stream mode draws at most 60 frames a second, and less when frames arrive late', async t => {
-  const temp = await mkdtemp(path.join(os.tmpdir(), 'mope-pacing-test-'));
+  const temp = await mkdtemp(path.join(os.tmpdir(), 'atorie-pacing-test-'));
   t.after(() => rm(temp, { recursive: true, force: true }));
   const spec = { name: 'pacing', query: '?stream', capture: false, advance: 100, js: "buddy.apply({scene:'over',ambient:'rest',sleepAfter:0})" };
   await runShots(temp, [spec], {
@@ -107,7 +107,7 @@ test('stream mode draws at most 60 frames a second, and less when frames arrive 
 // The way back up, with a graphics card: each row loads the page afresh and only the stepped clock moves it.
 // Nothing is drawn (the meter times animation frames), and the page is told it has a graphics card or none.
 const recovery = async (t, renderer, js) => {
-  const temp = await mkdtemp(path.join(os.tmpdir(), 'mope-recovery-test-'));
+  const temp = await mkdtemp(path.join(os.tmpdir(), 'atorie-recovery-test-'));
   t.after(() => rm(temp, { recursive: true, force: true }));
   const spec = { name: 'recovery', query: '?stream', capture: false, advance: 100 };
   await runShots(temp, [spec], {
