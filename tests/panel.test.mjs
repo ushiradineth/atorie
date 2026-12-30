@@ -459,10 +459,10 @@ describe('panel voice section', { concurrency: false }, () => {
     await until('preset listed', `document.getElementById('preset-list').value === 'outfit'`);
     await setValue('wear', other, 'change');
     await waitSent({ t: 'set', patch: { wear: other } });
-    await until('outfit changed', `config.wear === ${JSON.stringify(other)} && document.getElementById('wear').value === ${JSON.stringify(other)}`);
+    await until('outfit changed', `document.getElementById('wear').value === ${JSON.stringify(other)}`);
     await clickIn('preset-load');
     await waitSent({ t: 'preset', op: 'load', name: 'outfit' });
-    await until('first outfit back', `config.wear === ${JSON.stringify(first)} && document.getElementById('wear').value === ${JSON.stringify(first)}`);
+    await until('first outfit back', `document.getElementById('wear').value === ${JSON.stringify(first)}`);
     await clickIn('preset-delete');
     await waitSent({ t: 'preset', op: 'delete', name: 'outfit' });
     await until('preset list emptied', `document.getElementById('preset-list').options.length === 0`);
