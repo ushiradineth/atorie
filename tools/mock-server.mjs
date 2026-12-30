@@ -19,7 +19,7 @@
 //   drop                  closes every socket, so pages must reconnect
 //
 // Protocol: docs/SPEC.md and docs/plans/atorie-v1.md. Validation mirrors app/atorie/src/config.rs and protocol.rs.
-// Not here: presets and /export (only the real app has them; the panel gets an error for them).
+// Presets are kept in memory and /export serves one HTML file, as in the app.
 import http from 'node:http';
 import { createHash, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -36,6 +36,7 @@ const DEMO = process.env.VOICE === 'demo';
 const CALIB_SPEED = Number(process.env.CALIB_SPEED || 1);
 const MAX_MESSAGE = 16 * 1024;
 const clients = new Map(); // socket -> 'overlay' | 'panel'
+const presets = new Map(); // name -> Config copy, in memory only
 
 const ENUMS = {
   wear: ['shu', 'none', 'hoodie', 'beanie', 'nightcap', 'headset', 'aviator', 'catcap', 'lantern'],
@@ -84,8 +85,85 @@ const voice = {
   selected: 'default', mics: [], saved: false, weakNext: false, calibFail: false, calib: null, demo: null,
 };
 
+const FONT_LINK = '<link href="https://fonts.googleapis.com/css2?family=Grandstander:wght@500;700&display=swap" rel="stylesheet">';
+const OPTIONS_TAG = '<script src="options.js"></script>';
+const THREE_TAG = '<script src="vendor/three.min.js"></script>';
+const MAIN_TAG = '<script>';
+const bytes = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b));
+
+// serde_json writes whole f64 values with a decimal part; keep /export's config JSON the same.
+function rustFloat(n) {
+  if (Object.is(n, -0)) return '-0.0';
+  if (Number.isInteger(n)) return `${n}.0`;
+  return String(n);
+}
+function sortedObject(obj, encodeValue) {
+  return '{' + Object.keys(obj).sort(bytes).map(k => `${JSON.stringify(k)}:${encodeValue(obj[k])}`).join(',') + '}';
+}
+function configJson(c) {
+  // field order matches app/atorie/src/config.rs; nested maps are BTreeMaps
+  return '{' + [
+    `"voiceMouth":${rustFloat(c.voiceMouth)}`,
+    `"voiceGate":${rustFloat(c.voiceGate)}`,
+    `"voiceMood":${c.voiceMood}`,
+    `"voiceSense":${rustFloat(c.voiceSense)}`,
+    `"voiceHold":${rustFloat(c.voiceHold)}`,
+    `"voiceAllow":${sortedObject(c.voiceAllow, v => String(v))}`,
+    `"wear":${JSON.stringify(c.wear)}`,
+    `"mood":${JSON.stringify(c.mood)}`,
+    `"scene":${JSON.stringify(c.scene)}`,
+    `"slant":${rustFloat(c.slant)}`,
+    `"show":${sortedObject(c.show, v => String(v))}`,
+    `"ambient":${JSON.stringify(c.ambient)}`,
+    `"sleepAfter":${c.sleepAfter}`,
+    `"sensitivity":${rustFloat(c.sensitivity)}`,
+    `"colors":${sortedObject(c.colors, v => JSON.stringify(v))}`,
+  ].join(',') + '}';
+}
+function replaceOnce(text, needle, withText) {
+  const parts = text.split(needle);
+  const count = parts.length - 1;
+  if (count !== 1) throw new Error(`expected exactly one ${needle}, found ${count}`);
+  return parts[0] + withText + parts[1];
+}
+function inlineScript(code) {
+  // The main script is found first; fail rather than escape, as export.rs does.
+  if (code.replace(/[A-Z]/g, ch => ch.toLowerCase()).includes('</script')) {
+    throw new Error('a script contains </script and cannot be inlined');
+  }
+  return `<script>${code}</script>`;
+}
+export function buildExport(page, options, three, config) {
+  const json = configJson(config).replace(/</g, '\\u003c');
+  let out = replaceOnce(page, FONT_LINK, '');
+  out = replaceOnce(out, MAIN_TAG, `<script>window.ATORIE_EXPORT=${json};</script>\n${MAIN_TAG}`);
+  out = replaceOnce(out, OPTIONS_TAG, inlineScript(options));
+  out = replaceOnce(out, THREE_TAG, inlineScript(three));
+  return out;
+}
+async function exportFile(url, res) {
+  if (url.searchParams.get('token') !== token) return res.writeHead(403).end();
+  try {
+    const [page, options, three] = await Promise.all([
+      readFile(path.join(root, 'index.html'), 'utf8'),
+      readFile(path.join(root, 'options.js'), 'utf8'),
+      readFile(path.join(root, 'vendor/three.min.js'), 'utf8'),
+    ]);
+    const body = buildExport(page, options, three, config);
+    res.writeHead(200, {
+      'content-type': 'text/html; charset=utf-8',
+      'content-disposition': 'attachment; filename="atorie.html"',
+    }).end(body);
+  } catch (e) {
+    console.error(`export failed: ${e.message}`);
+    res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' }).end('could not build the export');
+  }
+}
+
 const server = http.createServer(async (req, res) => {
-  const { pathname } = new URL(req.url, origins[0]);
+  const url = new URL(req.url, origins[0]);
+  if (url.pathname === '/export') return exportFile(url, res);
+  const { pathname } = url;
   const rel = pathname === '/' ? '/index.html' : pathname === '/panel' ? '/panel.html' : decodeURIComponent(pathname);
   const file = path.resolve(root, '.' + rel);
   if (!file.startsWith(root + path.sep)) return res.writeHead(403).end();
@@ -134,13 +212,16 @@ const exactKeys = (m, keys) => Object.keys(m).every(k => keys.includes(k));
 const stateMsg = () => ({ t: 'state', ...live, voice: voice.on });
 const micsMsg = () => ({ t: 'mics', list: voice.mics, selected: voice.selected });
 const configMsg = () => ({ t: 'config', ...config });
+const presetNames = () => [...presets.keys()].sort(bytes);
+const presetsMsg = () => ({ t: 'presets', names: presetNames() });
+const noPreset = name => `there is no preset called ${name}`;
 
 // what a socket gets when it connects: the same order as app/atorie/src/app.rs
 function snapshot(role) {
   const out = [configMsg(), stateMsg()];
   if (voice.on) out.push(voice.mood, { t: 'laugh', on: voice.laugh });
   if (role === 'panel') {
-    out.push({ t: 'presets', names: [] });
+    out.push(presetsMsg());
     if (voice.on && voice.ready) out.push(voice.ready);
     out.push({ t: 'fault', code: voice.fault }, micsMsg(), { t: 'voiceprofile', saved: voice.saved });
   }
@@ -189,7 +270,23 @@ function onMessage(socket, role, text) {
       emit({ t: 'voiceprofile', saved: false }, 'panel');
     }
   } else if (m.t === 'preset') {
-    send(error('presets are only in the real app'), socket);
+    if (!exactKeys(m, ['t', 'op', 'name']) || !['save', 'load', 'delete'].includes(m.op) || typeof m.name !== 'string') {
+      return send(error('unrecognised message'), socket);
+    }
+    if (m.op === 'save') {
+      const length = [...m.name].length;
+      if (length < 1 || length > 40) return send(error('preset names must be 1 to 40 characters'), socket);
+      presets.set(m.name, structuredClone(config));
+      emit(presetsMsg(), 'panel');
+    } else if (m.op === 'load') {
+      if (!presets.has(m.name)) return send(error(noPreset(m.name)), socket);
+      config = structuredClone(presets.get(m.name));
+      emit(configMsg());
+    } else {
+      if (!presets.has(m.name)) return send(error(noPreset(m.name)), socket);
+      presets.delete(m.name);
+      emit(presetsMsg(), 'panel');
+    }
   } else {
     send(error('unrecognised message'), socket);
   }
@@ -384,22 +481,6 @@ function demoTick() {
   if (p.talk && d.t % 100 === 0) emit(mouthMsg(), 'overlay');
 }
 
-// one tick: meter 10 a second, the demo, and calibration at 5 a second
-let clock = 0;
-setInterval(() => {
-  clock += TICK;
-  if (!voice.on || SOURCE_FAULTS.includes(voice.fault)) return; // a source loss sends no audio at all
-  if (clock % 100 === 0) {
-    const talking = !!(voice.demo && voice.demo.talk);
-    const db = DEMO && talking
-      ? round2(-26 + 5 * Math.random())
-      : round2(-58 + 14 * (0.5 + 0.5 * Math.sin(clock / 700)));
-    emit({ t: 'meter', db, noise: -62, speech: db > config.voiceGate }, 'panel');
-  }
-  if (voice.demo) demoTick();
-  calibTick();
-}, TICK);
-
 function command(text) {
   const [name, arg] = text.split(/\s+/);
   const on = arg === 'on';
@@ -411,17 +492,6 @@ function command(text) {
   else if (name === 'drop') for (const s of clients.keys()) s.destroy();
   else if (text) console.error(`unknown command: ${text}`);
 }
-process.stdin.setEncoding('utf8');
-let pendingLine = '';
-process.stdin.on('data', chunk => {
-  pendingLine += chunk;
-  let i;
-  while ((i = pendingLine.indexOf('\n')) >= 0) {
-    command(pendingLine.slice(0, i).trim());
-    pendingLine = pendingLine.slice(i + 1);
-  }
-});
-process.stdin.on('error', () => {});
 
 function send(msg, only) {
   const data = Buffer.from(JSON.stringify(msg));
@@ -436,23 +506,52 @@ function emit(msg, audience = 'all') {
   for (const [s, role] of clients) if (audience === 'all' || audience === role) send(msg, s);
 }
 
-// fake play while a switch is on: W, A+S, D and space blocks, with mouse flicks and clicks
-let n = 0;
-setInterval(() => {
-  if (!live.kb && !live.mouse) return;
-  n++;
-  if (live.mouse) {
-    emit({ t: 'move', dx: Math.round(Math.sin(n / 9) * 34), dy: Math.round(Math.cos(n / 13) * 16) }, 'overlay');
-    if (n % 37 === 0) emit({ t: 'click', down: true }, 'overlay');
-    if (n % 37 === 4) emit({ t: 'click', down: false }, 'overlay');
-  }
-  if (live.kb) {
-    if (n % 20 === 0) emit({ t: 'block', id: [0, 4, 5, 9][(n / 20) % 4], down: true }, 'overlay');
-    if (n % 20 === 12) emit({ t: 'block', id: [0, 4, 5, 9][((n - 12) / 20) % 4], down: false }, 'overlay');
-  }
-}, 33);
+function start() {
+  process.stdin.setEncoding('utf8');
+  let pendingLine = '';
+  process.stdin.on('data', chunk => {
+    pendingLine += chunk;
+    let i;
+    while ((i = pendingLine.indexOf('\n')) >= 0) {
+      command(pendingLine.slice(0, i).trim());
+      pendingLine = pendingLine.slice(i + 1);
+    }
+  });
+  process.stdin.on('error', () => {});
+  // one tick: meter 10 a second, the demo, and calibration at 5 a second
+  let clock = 0;
+  setInterval(() => {
+    clock += TICK;
+    if (!voice.on || SOURCE_FAULTS.includes(voice.fault)) return; // a source loss sends no audio at all
+    if (clock % 100 === 0) {
+      const talking = !!(voice.demo && voice.demo.talk);
+      const db = DEMO && talking
+        ? round2(-26 + 5 * Math.random())
+        : round2(-58 + 14 * (0.5 + 0.5 * Math.sin(clock / 700)));
+      emit({ t: 'meter', db, noise: -62, speech: db > config.voiceGate }, 'panel');
+    }
+    if (voice.demo) demoTick();
+    calibTick();
+  }, TICK);
+  // fake play while a switch is on: W, A+S, D and space blocks, with mouse flicks and clicks
+  let n = 0;
+  setInterval(() => {
+    if (!live.kb && !live.mouse) return;
+    n++;
+    if (live.mouse) {
+      emit({ t: 'move', dx: Math.round(Math.sin(n / 9) * 34), dy: Math.round(Math.cos(n / 13) * 16) }, 'overlay');
+      if (n % 37 === 0) emit({ t: 'click', down: true }, 'overlay');
+      if (n % 37 === 4) emit({ t: 'click', down: false }, 'overlay');
+    }
+    if (live.kb) {
+      if (n % 20 === 0) emit({ t: 'block', id: [0, 4, 5, 9][(n / 20) % 4], down: true }, 'overlay');
+      if (n % 20 === 12) emit({ t: 'block', id: [0, 4, 5, 9][((n - 12) / 20) % 4], down: false }, 'overlay');
+    }
+  }, 33);
+  server.listen(port, '127.0.0.1', () => {
+    console.log(`overlay: ${origins[0]}/?stream&token=${token}`);
+    console.log(`panel:   ${origins[0]}/panel?token=${token}`);
+  });
+}
 
-server.listen(port, '127.0.0.1', () => {
-  console.log(`overlay: ${origins[0]}/?stream&token=${token}`);
-  console.log(`panel:   ${origins[0]}/panel?token=${token}`);
-});
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) start();

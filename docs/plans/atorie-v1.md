@@ -279,7 +279,7 @@ These results were recorded before the app was renamed. Program names are writte
   - Added after the first pass: `flake.nix` (Rust with the Windows target, Node 24, mingw linker
     by path only) and the mock server's `state`, `set`, `track`, `/panel` and `TRACKING=0`.
     The mock starts with tracking off, as the app does; `TRACKING=on` starts both switches on.
-    Presets and export are not in the mock.
+    Presets and export are in the mock too.
   - Note for unit 2: the screenshot tool must set `ambient` before its first frame when it needs
     a baseline-equivalent stream shot.
 
