@@ -449,6 +449,25 @@ describe('panel voice section', { concurrency: false }, () => {
     assert.deepEqual(page.errors, []);
   });
 
+  test('presets: save the outfit, change it, load brings it back, delete empties the list', async () => {
+    await until('connected for presets', `${text('link')} === 'Connected'`);
+    const first = await page.evaluate(`document.getElementById('wear').value`);
+    const other = first === 'hoodie' ? 'shu' : 'hoodie';
+    await setValue('preset-name', 'outfit');
+    await clickIn('preset-save');
+    await waitSent({ t: 'preset', op: 'save', name: 'outfit' });
+    await until('preset listed', `document.getElementById('preset-list').value === 'outfit'`);
+    await setValue('wear', other, 'change');
+    await waitSent({ t: 'set', patch: { wear: other } });
+    await until('outfit changed', `document.getElementById('wear').value === ${JSON.stringify(other)}`);
+    await clickIn('preset-load');
+    await waitSent({ t: 'preset', op: 'load', name: 'outfit' });
+    await until('first outfit back', `document.getElementById('wear').value === ${JSON.stringify(first)}`);
+    await clickIn('preset-delete');
+    await waitSent({ t: 'preset', op: 'delete', name: 'outfit' });
+    await until('preset list emptied', `document.getElementById('preset-list').options.length === 0`);
+  });
+
   test('demo mode loops moods and laughter, and the screenshot is taken', async () => {
     await open(demo);
     await clickIn('voice-on');
